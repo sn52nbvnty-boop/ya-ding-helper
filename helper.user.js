@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.9.4';
+  const VERSION = '2.10.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -562,6 +562,55 @@
     const path = walkPath(w.mapId, sp.mapId);
     if (path && path.length) { const s0 = path[0]; return (s0.gx !== undefined ? cheb(me, s0) : 30) + 60 * path.length; }
     return Infinity;
+  }
+  // ======================= 傳送技能捷徑（例：精靈「世界樹的呼喚」傳到妖精森林，再走進眠龍洞穴）=======================
+  // 放了技能 3.5 秒內角色瞬間跳很遠（或換地圖）→ 記住「這個技能會傳到哪」。隨機瞬移、指定傳送、回村技能不算。
+  const SKILLTP_KEY = 'ydHelper.skillTp';
+  const SKILLTP_SEED = { 131: { name: '世界樹的呼喚', mapId: 4, gx: 485, gy: 170, approx: true } };   // 大概位置（眠龍洞穴入口附近），放過一次就換成精確位置
+  function skillTps() { let o = {}; try { o = JSON.parse(localStorage.getItem(SKILLTP_KEY) || '{}') || {}; } catch (e) { /* 忽略 */ } return Object.assign({}, SKILLTP_SEED, o); }
+  function watchSkillTp(sid, m) {
+    if (!sid || m.at || m.targetId) return;
+    if ([5, 69, Number(cfg.tpSkill), Number(cfg.backSkill), Number(cfg.homeSkill)].includes(sid)) return;
+    const w = W(), me = selfEnt(); if (!w || !me) return;
+    const from = { mapId: w.mapId, gx: me.gx, gy: me.gy };
+    setTimeout(() => {
+      const w2 = W(), me2 = selfEnt(); if (!w2 || !me2) return;
+      if (w2.mapId === from.mapId && cheb(me2, from) < 20) return;   // 沒有傳送
+      const o = (() => { try { return JSON.parse(localStorage.getItem(SKILLTP_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+      o[sid] = { name: skillLabel(sid) || ('技能 ' + sid), mapId: w2.mapId, gx: me2.gx, gy: me2.gy, at: Date.now() };
+      try { localStorage.setItem(SKILLTP_KEY, JSON.stringify(o)); } catch (e) { /* 忽略 */ }
+      log('📖 記住傳送技能「' + o[sid].name + '」會傳到 ' + mapNm(w2.mapId) + '（' + me2.gx + ',' + me2.gy + '）');
+    }, 3500);
+  }
+  function costFrom(p, sp) {
+    if (p.mapId === sp.mapId) return cheb(p, sp);
+    const path = walkPath(p.mapId, sp.mapId);
+    if (path && path.length) { const s0 = path[0]; return (s0.gx !== undefined ? cheb(p, s0) : 30) + 60 * path.length; }
+    return Infinity;
+  }
+  // ★回練功點前：放傳送技能過去再走，比直接走近很多（省 100 格以上）就先放（不花錢，只花 MP）
+  async function skillHop(sp, label) {
+    if (!sp || sp.mapId === undefined) return false;
+    const here = costFromHere(sp);
+    let best = null;
+    for (const [sid, L] of Object.entries(skillTps())) {
+      if (st.skillTpFail && (st.skillTpFail.get(Number(sid)) || 0) > Date.now()) continue;   // 剛放過沒傳送（MP 不夠／沒學）：30 分鐘內不再試
+      const c = costFrom(L, sp); if (c === Infinity) continue;
+      if (here !== Infinity && c + 100 >= here) continue;
+      if (!best || c < best.c) best = { sid: Number(sid), L, c };
+    }
+    if (!best) return false;
+    log('✨ 去' + (label || '練功點') + '：先放「' + best.L.name + '」傳過去再走（比直接走近）');
+    const w0 = W(), me0 = selfEnt(), from = { mapId: w0.mapId, gx: me0.gx, gy: me0.gy };
+    cast(best.sid);
+    for (let i = 0; i < 12; i++) {
+      await sleep(500);
+      const w = W(), me = selfEnt();
+      if (w && me && (w.mapId !== from.mapId || cheb(me, from) >= 20)) { await sleep(2000); return true; }
+    }
+    log('⚠ 放「' + best.L.name + '」沒有傳送（MP 不夠或沒學這個技能），改用走的');
+    if (!st.skillTpFail) st.skillTpFail = new Map(); st.skillTpFail.set(best.sid, Date.now() + (best.L.approx && !mpEnough() ? 5 : 30) * 60000);
+    return false;
   }
   // ★回練功點前：如果坐傳送師到別的村莊比較近，就先坐過去（錢不夠就不坐）
   async function villageHop(sp, label) {
@@ -1336,7 +1385,7 @@
       }
       if (use) { const plan = await travel(st.spot, '掛機點「' + use.name + '」'); await arrived(st.spot, '掛機點「' + use.name + '」'); markSpot(use.key, { ok: plan.how, fail: '' }); }
       else {
-        try { await villageHop(st.spot, '練功點'); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
+        try { if (!(await skillHop(st.spot, '練功點'))) await villageHop(st.spot, '練功點'); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
         await goTo(st.spot, '練功點'); await arrived(st.spot, '練功點');
       }
       if (wasHunting) { startHunt(); log('✅ 補給完成，回到練功點繼續練功'); }
@@ -1633,7 +1682,7 @@
       log('🏠 先回村，再去' + label);
       await goHome();
     }
-    try { if (await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
+    try { if (!(await skillHop(sp, label)) && await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
     log('🧭 去' + label + '：' + plan.how);
     await goTo(plan.noRoute ? Object.assign({}, sp, { trail: null }) : sp, label);
     return plan;
@@ -2049,6 +2098,7 @@
       else if (/瞬間移動|傳送/.test(n)) st.pendingTp = { kind: 'tp', at: now };
     } else if (m.t === 'skill.cast') {
       const sid = Number(m.skillId);
+      watchSkillTp(sid, m);
       if (curSkillId() && sid === curSkillId()) watchCure();   // 放解毒術 → 準備學「中毒圖示」
       if (cfg.homeSkill && sid === Number(cfg.homeSkill)) st.pendingTp = { kind: 'home', at: now };
       else if ([5, 69, Number(cfg.tpSkill), Number(cfg.backSkill)].includes(sid)) st.pendingTp = { kind: m.at ? 'at' : 'tp', at: now, to: m.at };
@@ -2880,7 +2930,7 @@
       pos: (() => { const w = W(), me = selfEnt(); return w && me ? { mapId: w.mapId, gx: me.gx, gy: me.gy, name: (mapsMem()[String(w.mapId)] && mapLabel(mapsMem()[String(w.mapId)])) || ('地圖 ' + w.mapId) } : null; })() });
   }
   window.__ydVillage = { villages, currentVillage, villageRoute, bestVillageFor, villageHop, teleSurvey, readTeleDests };
-  window.__ydHelper = { version: VERSION, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
+  window.__ydHelper = { version: VERSION, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
   if (carry) log('🔄 輔助已更新到 ' + VERSION + '（沒有重新整理遊戲）');
   }
   boot();
