@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.0';
+  const VERSION = '2.10.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -218,7 +218,9 @@
       setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) { waiters.splice(i, 1); res(null); } }, ms);
     });
   }
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 中途喊停：按「停止」或換模式時 st.epoch +1，正在跑的回村／走路／換點流程下一次等待時就會中斷（不會在背景繼續動）
+  const ABORT = '已停止（你按了停止或換了模式）';
+  const sleep = (ms) => { const ep = st.epoch || 0; return new Promise((r, j) => setTimeout(() => ((st.epoch || 0) !== ep ? j(new Error(ABORT)) : r()), ms)); };
   function W() { return WL && WL.world; }
   function selfEnt() { const w = W(); return w && w.self; }
   function selfId() { const w = W(); return (w && (w.selfId || (w.self && w.self.obj && w.self.obj.id))) || 0; }
@@ -2880,7 +2882,7 @@
       goEntry(e, '手動換點', { hunt: true }); return;
     }
     if (a === 'survey') return survey();
-    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) onStart(); }
+    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) onStart(); else abortAll(true); }
     if (a === 'start' && !cfg.on) act('toggle');
     if (a === 'stop') { st.surveyStop = true; if (cfg.on) act('toggle'); }
     if (a === 'supply') supplyTrip('手動測試', { resume: st.hunting });
@@ -2888,11 +2890,24 @@
     if (a === 'flee') { st.lastPvpAt = Date.now(); log('測試逃跑'); escape(); }
     if (a === 'inv') log('背包：' + items().map((x) => x.n + (x.count > 1 ? '×' + x.count : '') + (x.equipped ? '（裝備中）' : '') + (x.bless === 0 ? '（受祝福）' : '')).join('、'));
   }
+  // 停止／換模式：中斷正在跑的流程、停住腳步；按「停止」連 ATS 一起關
+  function abortAll(stopAts) {
+    st.epoch = (st.epoch || 0) + 1; st.surveyStop = true;
+    const was = st.busy;
+    for (const w of waiters.splice(0)) { try { w.res(null); } catch (e) { /* 忽略 */ } }   // 等伺服器回應的也立刻放掉
+    try { const w = W(), me = selfEnt(); if (w && me && (me.stepping || (me.queue && me.queue.length))) { if (me.queue) me.queue.length = 0; w.walkTo(me.gx, me.gy); } } catch (e) { /* 忽略 */ }
+    if (stopAts && st.hunting) send({ t: 'hunt.set', on: false });
+    st.busy = ''; closeShopUi();
+    if (was) log('⏹ 中斷「' + was + '」，停在原地');
+  }
   function setCfg(o) {
-    const on = cfg.on;
+    const on = cfg.on, mode = cfg.mode || 'full';
     for (const k of Object.keys(o || {})) if (k !== 'supplies') cfg[k] = o[k];
     if (o && o.supplies) cfg.supplies = supRows(o.supplies);
-    if (cfg.on !== on) { log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) onStart(); }
+    if (cfg.on !== on) { log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); }
+    if (on && !cfg.on) abortAll(true);                                   // 全自動／半自動 → 停止
+    else if (on && cfg.on && (cfg.mode || 'full') !== mode) abortAll(false);   // 全自動 ↔ 半自動：中斷全自動的移動，ATS 照舊
+    if (cfg.on && (!on || (cfg.mode || 'full') !== mode)) { st.spotFail.clear(); st.supplyFailAt = 0; onStart(); }
     save();
   }
   function status() {
