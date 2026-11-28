@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.2';
+  const VERSION = '2.10.3';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -220,13 +220,14 @@
   }
   // 中途喊停：按「停止」或換模式時 st.epoch +1，正在跑的回村／走路／換點流程下一次等待時就會中斷（不會在背景繼續動）
   const ABORT = '已停止（你按了停止或換了模式）';
-  const sleep = (ms) => { const ep = st.epoch || 0; return new Promise((r, j) => setTimeout(() => ((st.epoch || 0) !== ep ? j(new Error(ABORT)) : r()), ms)); };
+  let disposed = false;
+  const sleep = (ms) => { const ep = st.epoch || 0; return new Promise((r, j) => setTimeout(() => ((disposed || (st.epoch || 0) !== ep) ? j(new Error(ABORT)) : r()), ms)); };
   function W() { return WL && WL.world; }
   function selfEnt() { const w = W(); return w && w.self; }
   function selfId() { const w = W(); return (w && (w.selfId || (w.self && w.self.obj && w.self.obj.id))) || 0; }
   // 送出排隊：每個動作中間隔一段隨機時間、每分鐘有上限，避免太密被當成攻擊
   const outQ = []; let outBusy = false, lastSendAt = 0; const sentAt = [];
-  function send(m) { if (!net) return; outQ.push(m); pump(); }
+  function send(m) { if (!net || disposed) return; outQ.push(m); pump(); }   // 舊版（已被新版取代）不能再送任何指令
   function pump() {
     if (outBusy || !outQ.length) return;
     outBusy = true;
@@ -2857,9 +2858,11 @@
   const poll = setInterval(() => { if (window.__wl) attach(window.__wl); if (document.body && !EMBED) buildUi(); if (WL && (panel || EMBED)) clearInterval(poll); }, 500);
   const tickTimer = setInterval(tick, 1000);
   const sampleTimer = setInterval(sample, 250);
-  let disposed = false;
   function dispose() {
     disposed = true;
+    // ★換新版時：舊版正在跑的回村／走路／換點流程一律結束（以前會留在背景變殭屍，切停止也不理）
+    st.epoch = (st.epoch || 0) + 1; st.busy = ''; st.surveyStop = true;
+    for (const w of waiters.splice(0)) { try { w.res(null); } catch (e) { /* 忽略 */ } }
     // 全白天：攔截保留，交給新版 applyDay 依 __ydDay 判斷（不重複攔截、也不會每次熱更新閃一下黑），
     // 原本的 darkness 一直存在 w.__ydDarkOrig，關掉全白天時才還原；不要在這裡 delete 把原值弄丟。
     clearInterval(poll); clearInterval(tickTimer); clearInterval(sampleTimer);
