@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.9.2';
+  const VERSION = '2.9.4';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -566,15 +566,21 @@
   // ★回練功點前：如果坐傳送師到別的村莊比較近，就先坐過去（錢不夠就不坐）
   async function villageHop(sp, label) {
     if (!sp || sp.mapId === undefined) return false;
+    // ★省錢：從這裡走得到就一律走路，不坐傳送師；走不到（例如在島上）才坐，而且挑最便宜的
+    if (costFromHere(sp) !== Infinity) return false;
     const cur = currentVillage(); if (!cur) return false;
-    const b = bestVillageFor(sp); if (!b || vnorm(b.v.name) === vnorm(cur.name)) return false;
-    const here = costFromHere(sp);
-    if (here !== Infinity && here <= b.cost + 120) return false;   // 從這裡走過去也差不多近，不花錢
-    const route = villageRoute(cur.name, b.v.name);
-    if (!route || !route.length) return false;
-    const fee = route.reduce((a, x) => a + (x.price || 0), 0);
-    if (goldNow() < fee + 50) { log('💸 想坐傳送師去「' + b.v.name + '」比較近，但錢不夠（要 ' + fee + ' 元）'); return false; }
-    log('🧙 去' + (label || '練功點') + '：先坐傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元），「' + b.v.name + '」離目的地最近');
+    let best = null;
+    for (const v of Object.values(villages())) {
+      const reach = v.mapId === sp.mapId || !!walkPath(v.mapId, sp.mapId);
+      if (!reach || vnorm(v.name) === vnorm(cur.name)) continue;
+      const r = villageRoute(cur.name, v.name); if (!r || !r.length) continue;
+      const fee = r.reduce((a, x) => a + (x.price || 0), 0);
+      if (!best || fee < best.fee) best = { v, route: r, fee };
+    }
+    if (!best) return false;
+    const route = best.route, fee = best.fee, b = best;
+    if (goldNow() < fee + 50) { log('💸 走路到不了' + (label || '練功點') + '，要坐傳送師去「' + b.v.name + '」（' + fee + ' 元），但錢不夠'); return false; }
+    log('🧙 走路到不了' + (label || '練功點') + '，坐最便宜的傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元）');
     await rideRoute(route);
     return true;
   }
@@ -615,12 +621,19 @@
   async function goKeeper() {
     const w = W(), me = selfEnt();
     const ks = keeperSpots();
-    const here = ks.filter((k) => w && me && k.mapId === w.mapId && cheb(me, k) <= 120).sort((a, b) => cheb(me, a) - cheb(me, b))[0];
-    if (here) return await findNpc(here.n);
+    const walkTo = async (k) => {   // 走路過去（遠的會分段走），到了再找 NPC
+      log('🐾 走路去「' + k.n + '」（' + k.gx + ',' + k.gy + '）' + (k.vil ? '，在' + k.vil.name : ''));
+      await walkBack({ mapId: k.mapId, gx: k.gx, gy: k.gy + 1 }, k.n);
+      return await findNpc(k.n);
+    };
+    const near = (w0, me0) => ks.filter((k) => w0 && me0 && k.mapId === w0.mapId).sort((a, b) => cheb(me0, a) - cheb(me0, b))[0];
+    const here = near(w, me);
+    if (here && cheb(me, here) <= 150) return await walkTo(here);
     let cur = currentVillage();
-    if (!cur) { log('🐾 先回村'); await goHome(); cur = currentVillage(); }
-    const here2 = ks.filter((k) => W() && k.mapId === W().mapId && cheb(selfEnt(), k) <= 120)[0];
-    if (here2) return await findNpc(here2.n);
+    if (!cur) { log('🐾 先用回家卷軸回村（免費）'); await goHome(); cur = currentVillage(); }
+    // ★省錢：同一張地圖上有保管處就走路過去（不是每個村莊都有，就走去最近有的那個）
+    const here2 = near(W(), selfEnt());
+    if (here2) return await walkTo(here2);
     if (!cur) return null;
     let best = null;
     for (const k of ks) {
@@ -713,11 +726,14 @@
         try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { /* 忽略 */ }
         return false;
       }
-      send({ t: 'wh.take', npcId: wl.npcId || npc.obj.id, kind: 'pet', lines: rows.map((r) => ({ id: r.id !== undefined ? r.id : r.key, count: r.count || 1 })) });
+      const fee = Number(wl.fee) || 50, afford = Math.min(rows.length, Math.floor(goldNow() / fee));
+      if (afford < 1) { closeShopUi(); log('💸 領寵每隻 ' + fee + ' 元，錢不夠'); return false; }
+      if (afford < rows.length) log('💸 錢只夠領 ' + afford + ' 隻（每隻 ' + fee + ' 元）');
+      send({ t: 'wh.take', npcId: wl.npcId || npc.obj.id, kind: 'pet', lines: rows.slice(0, afford).map((r) => ({ id: r.id !== undefined ? r.id : r.key, count: r.count || 1 })) });
       await sleep(2500); closeShopUi();
       // 領出來的寵物一律改「攻擊姿態」（不然會停在休息不動）
       for (const e of myPets()) { send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' }); if (st.petAggro) st.petAggro.add(e.obj.id); await sleep(600); }
-      log('🐾 領寵完成：領了 ' + rows.length + ' 隻，已改成攻擊姿態');
+      log('🐾 領寵完成：領了 ' + afford + ' 隻，已改成攻擊姿態');
       // 回練功點
       try {
         const ce = curEntry();
@@ -778,7 +794,9 @@
     if (w.mapId !== pt.mapId) throw new Error(label + '在別張地圖，走不回去（需要受祝福的瞬間移動卷軸）');
     log('🚶 走路回' + label + '（' + pt.gx + ',' + pt.gy + '）');
     const t0 = Date.now(); let last = '', still = 0, fails = 0;
-    while (Date.now() - t0 < 6 * 60000) {
+    const d0 = w.self ? cheb(w.self, pt) : 0;
+    const limit = Math.max(6, Math.ceil(d0 / 60) + 3) * 60000;   // 遠的給比較久（大約每 60 格 1 分鐘）
+    while (Date.now() - t0 < limit) {
       const me = w.self; if (!me) throw new Error('角色不見了');
       if (st.dead) throw new Error('角色死亡');
       if (cheb(me, pt) <= 2) { log('✅ 走到' + label); return; }
@@ -789,7 +807,19 @@
         for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [2, 2], [-2, -2], [2, -2], [-2, 2]]) {
           try { if (w.walkTo(pt.gx + dx, pt.gy + dy)) { ok = true; break; } } catch (e) { /* 換下一格 */ }
         }
+        // 太遠找不到路（遊戲找路有距離限制）→ 往目標方向先走一段（60／40／25 格，左右偏一點），走到再繼續
+        if (!ok) {
+          const dist = cheb(me, pt);
+          for (const step of [60, 40, 25, 15]) {
+            if (ok || dist <= step) continue;
+            const f = step / dist, bx = Math.round(me.gx + (pt.gx - me.gx) * f), by = Math.round(me.gy + (pt.gy - me.gy) * f);
+            for (const [dx, dy] of [[0, 0], [3, 0], [0, 3], [-3, 0], [0, -3], [6, 6], [-6, -6], [6, -6], [-6, 6]]) {
+              try { if (w.walkTo(bx + dx, by + dy)) { ok = true; break; } } catch (e) { /* 換下一格 */ }
+            }
+          }
+        }
         if (!ok && ++fails >= 5) throw new Error('找不到路走回' + label);
+        if (ok) fails = 0;
         still = 0;
       }
       await sleep(1000);
@@ -884,8 +914,8 @@
       if (cheb(me, cur) <= 2) return true;
       if (!me.stepping && !(me.queue && me.queue.length)) {
         let ok = false;
-        for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [0, 0]]) {
-          try { if (w.walkTo(cur.gx + dx, cur.gy + dy)) { ok = true; break; } } catch (e) { /* 換下一格 */ }
+        for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [0, 2], [2, 0], [-2, 0], [0, -2], [2, 2], [-2, 2], [2, -2], [-2, -2], [0, 0]]) {
+          try { if (w.walkTo(cur.gx + dx, cur.gy + dy)) { ok = true; break; } } catch (e) { /* 換下一格（商人常被櫃台擋住，多試幾格）*/ }
         }
         if (!ok) {
           st.walkNearFail = (st.walkNearFail || 0) + 1;
@@ -2520,7 +2550,7 @@
     // 0b. 沒有活著的寵物 → 自動去保管處領寵（要有說話卷軸、在練功時；60 秒最多一次）
     if (myPets().some((e) => !e.dead)) { try { localStorage.setItem('ydHelper.hadPets', String(Date.now())); } catch (e) { /* 忽略 */ } }
     const hadPets = (() => { try { return Number(localStorage.getItem('ydHelper.hadPets') || 0) > 0; } catch (e) { return false; } })();
-    if ((cfg.petRetrieve || cfg.petDead === 'store' || hadPets) && st.hunting && !st.busy && selfName()
+    if ((cfg.petRetrieve || cfg.petDead === 'store' || hadPets) && st.hunting && !st.busy && selfName() && goldNow() >= 50
         && myPets().filter((e) => !e.dead).length === 0 && (findItem('說話卷軸') || keeperSpots().length)
         && Date.now() - (st.petRetrieveAt || 0) > 600000) {
       st.petRetrieveAt = Date.now(); retrievePets('寵物不在身邊'); return;
