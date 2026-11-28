@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.7';
+  const VERSION = '2.11.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -45,7 +45,7 @@
     spotUse: '',               // 使用中的掛機點名稱（''＝用當下的位置）
     // --- 掛機地圖排程（由上到下＝優先順序；桌面程式的「掛機地圖」表格）---
     spotList: [],              // [{ id, on, timeOn, from, to, days, key('here'|'map:編號'|'bm:記憶座標'), name, ...每點設定 }]
-    rot: { timerOn: false, timerMin: 300, noExpOn: false, noExpSec: 300, supplyFirst: false, afterHome: false, afterDeath: false, backFirstOn: false, backFirstMin: 300 },
+    rot: { timerOn: false, timerMin: 300, noExpOn: false, noExpSec: 300, supplyFirst: false, afterHome: false, afterDeath: false, backFirstOn: false, backFirstMin: 300, startSupply: true, startPets: false },
     sellNames: '',             // 回村要賣的物品（逗號分隔，部分文字即可）
     keepNames: '',             // 絕對不要賣的（逗號分隔）
     merchants: '',             // 商人名稱（逗號分隔，依序去找）
@@ -754,13 +754,14 @@
   }
 
   // 自動領寵：說話卷軸飛到寵物保管處 → 走到 NPC → 打開寵物倉庫 → 全部領回
-  async function retrievePets(why) {
-    if (st.busy) return false;
-    st.busy = '領寵';
-    const wasHunting = st.hunting;
-    const back = spotHere();
+  async function retrievePets(why, o) {
+    const inline = !!(o && o.inline);   // inline＝補給途中順便領（不另外回練功點，由補給流程接著走）
+    if (!inline && st.busy) return false;
+    if (!inline) st.busy = '領寵';
+    const wasHunting = !inline && st.hunting;
+    const back = inline ? null : spotHere();
     try {
-      await stopHunt();
+      if (!inline) await stopHunt();
       log('🐾 ' + (why || '領寵') + '：去寵物保管處');
       const npc = await goKeeper();
       if (!npc) { log('⚠ 領寵：找不到能去的寵物保管處'); return false; }
@@ -775,7 +776,7 @@
       if (!rows.length) {
         closeShopUi(); log('ℹ 寵物保管處裡沒有寄放的寵物（之後等身邊又出現寵物才會再自動領）');
         try { localStorage.setItem('ydHelper.hadPets', '0'); } catch (e) { /* 忽略 */ }
-        try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { if (e2.message === ABORT) throw e2; }
+        if (!inline) { try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { if (e2.message === ABORT) throw e2; } }
         return false;
       }
       const fee = Number(wl.fee) || 50, afford = Math.min(rows.length, Math.floor(goldNow() / fee));
@@ -786,6 +787,7 @@
       // 領出來的寵物一律改「攻擊姿態」（不然會停在休息不動）
       for (const e of myPets()) { send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' }); if (st.petAggro) st.petAggro.add(e.obj.id); await sleep(600); }
       log('🐾 領寵完成：領了 ' + afford + ' 隻，已改成攻擊姿態');
+      if (inline) return true;
       // 回練功點
       try {
         const ce = curEntry();
@@ -793,8 +795,8 @@
         else if (back && back.gx !== undefined && W() && (W().mapId !== back.mapId || cheb(selfEnt(), back) > 5)) { await travel(back, '練功點'); await arrived(back, '練功點'); }
       } catch (e2) { log('⚠ 領完寵回練功點失敗：' + e2.message); }
       return true;
-    } catch (e) { log('❌ 領寵失敗：' + e.message); notify('領寵失敗：' + e.message); return false; }
-    finally { st.busy = ''; if (wasHunting && cfg.on && !st.dead) startHunt(); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); }
+    } catch (e) { if (inline && e.message === ABORT) throw e; log('❌ 領寵失敗：' + e.message); notify('領寵失敗：' + e.message); return false; }
+    finally { if (!inline) { st.busy = ''; if (wasHunting && cfg.on && !st.dead) startHunt(); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); } }
   }
 
   // ======================= 動作 =======================
@@ -1383,6 +1385,10 @@
         const f = fullNow();
         if (f) { st.fullStuck = true; log('⚠ 賣完還是滿的（' + f + '）：剩下的東西沒設成「回村賣掉」，先回去練功，等東西變少才會再為這個回村'); }
       }
+      if (opts && opts.pets && !here && !myPets().some((e) => !e.dead)) {
+        if (goldNow() < 50) log('💸 想順便領寵，但錢不夠（每隻 50 元）');
+        else await retrievePets('補給順便領寵', { inline: true });
+      }
       if (target) {
         st.curSpot = target.id;
         await travelEntry(target);
@@ -1863,7 +1869,7 @@
     st.curSpot = e.id; st.spotSince = Date.now(); st.spotTpAt = Date.now(); st.crowdAt = 0;
     if (e.key === 'here' && !st.hereSpot) { const sp = spotHere(); if (sp && sp.gx !== undefined) st.hereSpot = sp; }
     log('🗺 ' + why + ' → ' + label);
-    if ((opts && opts.supply) || e.homeFirst) { await supplyTrip(why + '，先回村補給', { target: e, resume: true }); return true; }
+    if (((opts && opts.supply) || e.homeFirst) && !(opts && opts.noSupply)) { await supplyTrip(why + '，先回村補給', { target: e, resume: true, pets: !!(opts && opts.pets) }); return true; }
     st.busy = '去掛機點';
     try {
       await stopHunt();
@@ -2448,7 +2454,11 @@
         const first = eligible()[0];
         if (!first) { log('ℹ 掛機地圖清單裡現在沒有能去的（時段／星期沒到、或去不了），先在原地' + (cfg.autoAts ? '開 ATS' : '待命')); if (cfg.autoAts && !st.hunting && !merchantNear(15) && !(W() && W().inVillage)) startHunt(); return; }
         const t = entryTarget(first), w = W(), me = selfEnt();
-        if (t.here || (t.spot && w && me && w.mapId === t.spot.mapId && cheb(me, t.spot) <= 15)) {
+        // ★只管「第一次按全自動」：先回村補給（可順便領寵）再出發，或不補給直接走去練功點。之後要回村照原本的補給規則。
+        const R = ROT(), noPets = !myPets().some((e) => !e.dead);
+        const wantSupply = R.startSupply !== false && !t.here;
+        const atSpot = t.here || (t.spot && w && me && w.mapId === t.spot.mapId && cheb(me, t.spot) <= 15);
+        if (atSpot && (!wantSupply || (!needs().length && !(R.startPets && noPets)))) {
           st.curSpot = first.id; st.spotSince = Date.now(); st.spotTpAt = Date.now();
           const sp = spotHere();
           if (t.here) st.hereSpot = sp;
@@ -2456,7 +2466,8 @@
           if (cfg.autoAts && !st.hunting) { startHunt(); log('▶ 已在掛機點「' + entryLabel(first) + '」，開啟 ATS 自動練功'); }
           return;
         }
-        goEntry(first, '開始：第一優先的掛機點', { hunt: true });
+        if (wantSupply) goEntry(first, '開始：先回村補給' + (R.startPets ? '（順便領寵）' : '') + '再去練功點', { hunt: true, supply: true, pets: !!R.startPets });
+        else goEntry(first, '開始：不補給，直接走去練功點', { hunt: true, noSupply: true });
       }, 1500);
       return;
     }
