@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.5.0';
+  const VERSION = '2.6.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -530,7 +530,7 @@
   }
   async function goTo(pt, label, plain) {
     const w0 = W();
-    if (!plain && cfg.routeOn && pt.trail && pt.trail.steps && pt.trail.steps.length && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId) {
+    if (!plain && pt.trail && pt.trail.steps && pt.trail.steps.length && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId) {
       log('🧭 照記住的路線回' + label + '：' + routeText(pt.trail));
       await followRoute(pt.trail);
       if (W().mapId !== pt.mapId) throw new Error('照路線走完，還是不在' + label + '的地圖');
@@ -539,7 +539,7 @@
     }
     // 沒有這個點自己的路線 → 用記住的地圖連結查路走過去；
     // 中間有一段走不通 → 標成不通，從現在的位置找別條路（最多換 3 次）
-    if (!plain && cfg.routeOn && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId) {
+    if (!plain && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId) {
       const bad = new Set();
       let lastErr = null;
       for (let tries = 0; tries < 4; tries++) {
@@ -609,7 +609,7 @@
 
   // 走到 NPC 旁邊
   async function walkNear(npc) {
-    const w = W(); const t0 = Date.now();
+    const w = W(); const t0 = Date.now(); st.walkNearFail = 0;
     while (Date.now() - t0 < 60000) {
       const me = w.self; if (!me) throw new Error('角色不見了');
       const cur = w.ents.get(npc.obj.id) || npc;
@@ -619,7 +619,10 @@
         for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [0, 0]]) {
           try { if (w.walkTo(cur.gx + dx, cur.gy + dy)) { ok = true; break; } } catch (e) { /* 換下一格 */ }
         }
-        if (!ok) throw new Error('走不到商人「' + nm(cur.obj.name) + '」旁邊');
+        if (!ok) {
+          st.walkNearFail = (st.walkNearFail || 0) + 1;
+          if (st.walkNearFail >= 6) { st.walkNearFail = 0; throw new Error('走不到商人「' + nm(cur.obj.name) + '」旁邊'); }
+        } else st.walkNearFail = 0;
       }
       await sleep(700);
     }
@@ -658,7 +661,9 @@
     // 看不到：走到記得的位置（內建的或之前看過的），一邊走一邊找
     const spots = knownNpcSpots(word);
     if (!spots.length && !findItem('說話卷軸')) { log('⚠ 不知道「' + word + '」在哪：請自己走到看得到他的地方一次，之後就會記住（或帶「說話卷軸」，我可以自己飛過去）'); return null; }
+    const me0 = selfEnt();
     for (const p of spots) {
+      if (me0 && cheb(me0, p) > 100) continue;   // 大地圖上別的村莊的同名 NPC：不走過去
       log('🚶 走去找「' + p.n + '」（' + p.gx + ',' + p.gy + '）');
       let ok = false;
       for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) {
@@ -718,13 +723,14 @@
     for (const s of shopsHere()) if (s.n.includes(word)) out.add(s.n);
     return [...out];
   }
-  // 離我多遠（不知道位置就當很遠）
+  // 離我多遠（不知道位置回傳 NPC_UNKNOWN）
+  const NPC_UNKNOWN = 1e9;
   function npcDist(name) {
-    const me = selfEnt(); if (!me) return 999;
+    const me = selfEnt(); if (!me) return NPC_UNKNOWN;
     const e = ents().find((x) => x.obj && x.obj.kind === 'npc' && nm(x.obj.name) === name);
     if (e) return cheb(e, me);
     const p = knownNpcSpots(name).find((o) => o.n === name);
-    return p ? cheb(p, me) : 999;
+    return p ? cheb(p, me) : NPC_UNKNOWN;
   }
   // 背包裡還有沒有要賣的
   function sellables() {
@@ -752,7 +758,10 @@
     const rank = (n) => { const i = pref.findIndex((p) => n.includes(p)); return (i < 0 ? 99 : i) * 1000 + Math.min(999, npcDist(n)); };
     const want = (opts && opts.buy === false) ? [] : needs().filter((x) => !tried.has(x.s.name) && !poorSkip(x.s));
     const toSell = sellables().length > 0;
-    const shops = shopsHere().filter((s) => !done.has(s.n));
+    // 太遠的商人不去：亞丁大陸這種大地圖上有好幾個村莊，別跑去別的村莊找（就地補貨只找看得到的）
+    const maxD = (opts && opts.maxD) || 0;
+    const tooFar = (n) => { if (!maxD) return false; const d = npcDist(n); return d >= NPC_UNKNOWN ? !!(opts && opts.here) : d > maxD; };
+    const shops = shopsHere().filter((s) => !done.has(s.n) && !tooFar(s.n));
     // 1. 有賣缺的東西
     const sell1 = shops.map((s) => ({ s, k: want.filter((x) => sellsIt(s.sells, x.s.name)) })).filter((x) => x.k.length)
       .sort((a, b) => b.k.length - a.k.length || rank(a.s.n) - rank(b.s.n))[0];
@@ -766,7 +775,7 @@
     const left = want.filter((x) => !shopsHere().some((s) => sellsIt(s.sells, x.s.name)));
     if (left.length || toSell) {
       const unknown = (n) => {
-        if (done.has(n)) return false;
+        if (done.has(n) || tooFar(n)) return false;
         const s = shopMem(W().mapId, n);
         return left.length ? !(s && s.sells) : !(s && s.buys !== undefined);
       };
@@ -775,7 +784,7 @@
       cand = cand.concat(npcNamesHere('商', true));
       cand = [...new Set(cand)].filter(unknown).sort((a, b) => rank(a) - rank(b));
       // 這個村莊看不到、也沒記住任何商人 → 用說話卷軸傳送書能到的店家（findNpc 會自己飛過去）
-      if (!cand.length && findItem('說話卷軸')) cand = bookShopCands(left, toSell).filter(unknown);
+      if (!cand.length && !(opts && opts.here) && findItem('說話卷軸')) cand = bookShopCands(left, toSell).filter((n) => !done.has(n));
       if (cand.length) return { n: cand[0], why: left.length ? '看看有沒有賣 ' + left.map((x) => x.s.name).join('、') : '賣東西' };
       if (left.length && !(opts && opts.quiet)) log('⚠ 這個村莊不知道誰賣「' + left.map((x) => x.s.name).join('、') + '」：請自己打開一次那個商人的「購買」，之後就會記住');
     }
@@ -973,18 +982,28 @@
       // 依這個村莊記得的商店挑商人：缺什麼就去找有賣的，賣完、買完就不再多跑
       const done = new Set(), tried = new Set();
       for (let i = 0; i < 8; i++) {
-        const pick = nextMerchant(done, tried);
+        const pick = nextMerchant(done, tried, { maxD: here ? 20 : 100, here });
         if (!pick) { if (!i) log('⚠ 這個村莊找不到可以買賣的商人（附近沒有名字有「商」的 NPC，也沒有記得的商店），只回村不買賣'); break; }
         done.add(pick.n);
         log('🛒 找「' + pick.n + '」：' + pick.why);
         const npc = await findNpc(pick.n);
-        if (!npc) { log('⚠ 找不到商人「' + pick.n + '」'); continue; }
-        await walkNear(npc);
-        for (const n of await trade(npc)) tried.add(n);
+        if (!npc) { log('⚠ 找不到商人「' + pick.n + '」，換下一個'); continue; }
+        try {
+          await walkNear(npc);
+          for (const n of await trade(npc)) tried.add(n);
+        } catch (e2) {
+          if (st.dead) throw e2;
+          log('⚠ ' + e2.message + '，換下一個商人');
+          closeShopUi();
+        }
         rememberNpcs();
       }
       const left = needs().filter((x) => x.have < x.s.min);
-      if (left.length) log('⚠ 還不夠：' + left.map((x) => x.s.name + ' ' + x.have).join('、'));
+      // ★防止「回村→回練功點→馬上又說不夠→再回村」無限循環：這趟買不到的，30 分鐘內不再為它回村
+      const cool = st.supplyCool || (st.supplyCool = new Map());
+      for (const s of cfg.supplies) if (s.name && !left.some((x) => x.s.name === s.name)) cool.delete(s.name);
+      for (const x of left) cool.set(x.s.name, Date.now() + 30 * 60000);
+      if (left.length) log('⚠ 還不夠：' + left.map((x) => x.s.name + ' ' + x.have).join('、') + '（這裡買不到，30 分鐘內不會再為它回村，免得來回跑）');
       if (here) { log('✅ 補貨完成'); return; }
       if (opts && opts.full) {
         const f = fullNow();
@@ -1004,7 +1023,8 @@
       if (wasHunting) { startHunt(); log('✅ 補給完成，回到練功點繼續練功'); }
       else log('✅ 補給完成，回到練功點');
     } catch (e) {
-      log('❌ 補給中斷：' + e.message);
+      st.supplyFailAt = Date.now();   // 失敗後 5 分鐘內不再自動回村（避免一直回村→失敗→回村）
+      log('❌ 補給中斷：' + e.message + '（5 分鐘內不會再自動回村）');
       notify('補給中斷：' + e.message);
       if (use) markSpot(use.key, { fail: e.message });
       if (target) st.spotFail.set(target.id, e.message);
@@ -1089,7 +1109,7 @@
     const canTp = cfg.backBy !== 'walk' && (skill || bl > 0);
     const tpHow = skill ? '用瞬間移動技能傳過去' : '用受祝福的瞬間移動卷軸傳過去（身上 ' + bl + ' 張）';
     const tr = sp.trail;
-    if (cfg.routeOn && tr && tr.steps && tr.steps.length) {
+    if (tr && tr.steps && tr.steps.length) {   // 記到的路線一律拿來用（不再看「記住路線」勾不勾，關掉只會害掛機點全部去不了）
       const o = tr.origin;
       if (o.kind === 'home' || (home !== undefined && o.mapId === home)) return { ok: true, home: true, how: '回村後照路線走：' + routeText(tr) };
       if (o.kind === 'at' && o.at && canTp) return { ok: true, how: tpHow.replace('傳過去', '傳到路線起點') + '，再照路線走：' + routeText(tr) };
@@ -1099,17 +1119,16 @@
       return { ok: false, why: '記到的路線不是從村莊開始走的，身上也沒有受祝福的瞬間移動卷軸。請先回村，再自己從村莊走到這裡，重新存一次' };
     }
     if (home !== undefined && sp.mapId === home) return { ok: true, home: true, how: '就在村莊這張地圖，回村後走路過去' };
-    const path = cfg.routeOn && home !== undefined ? findPath(home, sp.mapId) : null;
+    const path = home !== undefined ? findPath(home, sp.mapId) : null;
     if (path && path.length) return { ok: true, home: true, how: '回村後照記住的地圖連結走：' + routeText({ origin: { kind: 'home', mapId: home }, steps: path }) };
     if (canTp) return { ok: true, how: tpHow };
     // 去不了：把真正的原因列出來（別再一律寫「沒有卷軸」誤導人）
     const blockers = [];
-    if (!cfg.routeOn) blockers.push('「記住路線」沒打開（打開就能用已經記好的傳送師／入口路線）');
-    else blockers.push('沒有記到從村莊走過來的路線');
+    blockers.push('沒有記到從村莊走過來的路線（自己從村莊走過去一次就會記住）');
     if (cfg.backBy === 'walk') blockers.push('「回練功點用」設成「走路回去」，不會用卷軸');
     else if (!(skill || bl > 0)) blockers.push('身上沒有受祝福的瞬間移動卷軸');
     return { ok: false, why: (home === undefined ? '還不知道你的村莊是哪張地圖；' : '這裡跟村莊不在同一張地圖；')
-      + blockers.join('；') + '。打開「記住路線」或把「回練功點用」改成「受祝福卷軸」就能去，或先回村自己走到這裡重存一次' };
+      + blockers.join('；') + '。先回村自己走到這裡一次（會自動記住路），或把「回練功點用」改成「受祝福卷軸」' };
   }
   // 掛機點代號：「map:地圖編號」＝去過的地圖（自動記錄），其他＝自己存的掛機點名稱
   function spotByKey(key) {
@@ -1536,8 +1555,8 @@
     if (cur.tpEveryOn && cur.tpEvery > 0 && now - (st.spotTpAt || now) > cur.tpEvery * 60000) {
       st.spotTpAt = now; randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '定時瞬移（每 ' + cur.tpEvery + ' 分鐘）'); return true;
     }
-    if (cur.noExpOn && cur.noExpSec > 0 && now - st.lastExpAt > cur.noExpSec * 1000) { randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cur.noExpSec + ' 秒沒經驗（這個掛機點的設定）'); return true; }
-    if (cur.noMobOn && cur.noMobSec > 0 && now - st.lastMobAt > cur.noMobSec * 1000) { randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cur.noMobSec + ' 秒附近沒怪（這個掛機點的設定）'); return true; }
+    if (cur.noExpOn && cur.noExpSec > 0 && now - st.lastExpAt > cur.noExpSec * 1000 && idleTp('exp', cur.noExpSec + ' 秒沒經驗（這個掛機點的設定）')) return true;
+    if (cur.noMobOn && cur.noMobSec > 0 && now - st.lastMobAt > cur.noMobSec * 1000 && idleTp('mob', cur.noMobSec + ' 秒附近沒怪（這個掛機點的設定）')) return true;
     if (c && c.mapId === w.mapId && now - (st.centerAt || 0) > 8000) {
       const d = cheb(me, c);
       if (cur.lockOn && cur.lockR > 0 && d > cur.lockR) { backToCenter(c, '離掛機中心 ' + d + ' 格，超出鎖定範圍 ' + cur.lockR + ' 格'); return true; }
@@ -1957,6 +1976,34 @@
   }
 
   // ======================= 危險判斷、就地補貨、自動開 ATS =======================
+  // 補血用的那幾列（HP、不是瞬移／回村道具）
+  function healRows() { return (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0 && r.stat !== 'mp' && !/瞬間移動|傳送回家/.test(r.item)); }
+  function hpPct() { return st.maxHp ? st.hp * 100 / st.maxHp : 100; }
+  // HP 低於補血線、身上卻沒有任何補血道具 → 回傳缺的道具名稱（不缺回傳 ''）
+  function hpLowNoPot() {
+    const rows = healRows(); if (!rows.length || !st.maxHp) return '';
+    if (hpPct() >= Math.max(...rows.map((r) => r.pct))) return '';
+    if (rows.some((r) => findItem(r.item))) return '';
+    return rows[0].item;
+  }
+  // 沒經驗／沒怪「亂飛」前先看能不能飛：村莊裡不飛、正在打怪不算沒經驗、血偏低先喝水不飛
+  function idleTpBlock(kind) {
+    const w = W();
+    if (w && w.inVillage) return '人在村莊裡';
+    if (kind === 'exp' && mobsNear(2) > 0) return '正在打怪';
+    const rows = healRows();
+    if (rows.length && st.maxHp && hpPct() < Math.max(...rows.map((r) => r.pct))) return 'HP 偏低（先補血）';
+    return '';
+  }
+  function idleTp(kind, why) {
+    const b = idleTpBlock(kind);
+    if (b) {
+      if (Date.now() - (st.idleTpLogAt || 0) > 60000) { st.idleTpLogAt = Date.now(); log('⏸ ' + why + '，但' + b + '，先不瞬移'); }
+      return false;
+    }
+    randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, why);
+    return true;
+  }
   function dangerCheck(noMove) {
     if (!st.dangerAt) st.dangerAt = new Map();
     const rows = (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0).slice().sort((a, b) => a.pct - b.pct);
@@ -2001,7 +2048,7 @@
       setTimeout(() => {
         if (!cfg.on || st.busy || st.dead || semi()) return;
         const first = eligible()[0];
-        if (!first) { log('ℹ 掛機地圖清單裡現在沒有能去的（時段／星期沒到、或去不了），先在原地' + (cfg.autoAts ? '開 ATS' : '待命')); if (cfg.autoAts && !st.hunting && !merchantNear(15)) startHunt(); return; }
+        if (!first) { log('ℹ 掛機地圖清單裡現在沒有能去的（時段／星期沒到、或去不了），先在原地' + (cfg.autoAts ? '開 ATS' : '待命')); if (cfg.autoAts && !st.hunting && !merchantNear(15) && !(W() && W().inVillage)) startHunt(); return; }
         const t = entryTarget(first), w = W(), me = selfEnt();
         if (t.here || (t.spot && w && me && w.mapId === t.spot.mapId && cheb(me, t.spot) <= 15)) {
           st.curSpot = first.id; st.spotSince = Date.now(); st.spotTpAt = Date.now();
@@ -2030,6 +2077,7 @@
     setTimeout(() => {
       if (!cfg.on || st.hunting || st.busy || st.dead) return;
       if (merchantNear(15)) { log('ℹ 在商人旁邊，先不開 ATS（補完貨請自己移動到練功點）'); return; }
+      if (W() && W().inVillage) { log('ℹ 人在村莊裡，先不開 ATS（在村莊開會一直沒怪→亂飛）。請在「掛機地圖」選要去的地方，或自己走到練功點'); return; }
       startHunt(); log('▶ 自動開啟 ATS 自動練功');
     }, 1500);
   }
@@ -2104,8 +2152,8 @@
         if (e) { lootRun(e); return; }
       }
       if (st.hunting) {                            // 沒經驗／沒怪就瞬移（是瞬移，不是回村也不是走回掛機）
-        if (cfg.noExpOn && Date.now() - st.lastExpAt > cfg.noExpSec * 1000) { randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cfg.noExpSec + ' 秒沒經驗'); return; }
-        if (cfg.noMobOn && Date.now() - st.lastMobAt > cfg.noMobSec * 1000) { randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cfg.noMobSec + ' 秒附近沒怪'); return; }
+        if (cfg.noExpOn && Date.now() - st.lastExpAt > cfg.noExpSec * 1000 && idleTp('exp', cfg.noExpSec + ' 秒沒經驗')) return;
+        if (cfg.noMobOn && Date.now() - st.lastMobAt > cfg.noMobSec * 1000 && idleTp('mob', cfg.noMobSec + ' 秒附近沒怪')) return;
       }
       return;
     }
@@ -2116,6 +2164,15 @@
         && myPets().filter((e) => !e.dead).length === 0 && findItem('說話卷軸')
         && Date.now() - (st.petRetrieveAt || 0) > 60000) {
       st.petRetrieveAt = Date.now(); retrievePets('沒有寵物'); return;
+    }
+    // 0-. 沒血又沒補血藥水：一直瞬移只是到處亂飛，直接回村買藥（買不到的 30 分鐘內不再為它回村）
+    if (!st.busy && cfg.supplyOn && st.invKnown && !(W() && W().inVillage) && Date.now() - (st.supplyFailAt || 0) > 120000 && Date.now() - (st.noPotTripAt || 0) > 600000) {
+      const miss = hpLowNoPot();
+      if (miss && !(((st.supplyCool && st.supplyCool.get(miss)) || 0) > Date.now()) && (findItem(cfg.homeItem) || (cfg.homeBy === 'skill' && cfg.homeSkill))) {
+        st.noPotTripAt = Date.now();   // 10 分鐘最多一次（買不到藥也不會一直回村）
+        supplyTrip('HP ' + st.hp + '/' + st.maxHp + ' 偏低，身上沒有「' + miss + '」→ 回村買');
+        return;
+      }
     }
     // 0. 危險判斷：HP／MP 低就用道具（補給途中也會喝水，但不會瞬移打斷補給）
     if (dangerCheck()) return;
@@ -2142,9 +2199,10 @@
       localBuy(); return;
     }
     // 1. 補給
-    if (cfg.supplyOn && st.invKnown && !(curE && curE.noCheck)) {
+    if (cfg.supplyOn && st.invKnown && !(curE && curE.noCheck) && Date.now() - (st.supplyFailAt || 0) > 300000) {
       const bow = usingBow();
-      const low = cfg.supplies.filter((s) => s.name && s.min > 0 && (!s.bow || bow)).find((s) => countOf(s.name) < s.min && !poorSkip(s));
+      const cool = st.supplyCool || new Map();
+      const low = cfg.supplies.filter((s) => s.name && s.min > 0 && (!s.bow || bow)).find((s) => countOf(s.name) < s.min && !poorSkip(s) && !((cool.get(s.name) || 0) > Date.now()));
       if (low) { supplyTrip((s => s.name + ' 剩 ' + countOf(s.name))(low)); return; }
       // 身上滿了（負重或背包格數）→ 回村賣掉，再回原地點繼續掛機
       const full = fullNow();
@@ -2162,11 +2220,11 @@
     if (spotGuard()) return;
     // 2. 沒經驗（這一點有自己的設定就用它的）
     if (cfg.noExpOn && !(curE && curE.noExpOn) && Date.now() - st.lastExpAt > cfg.noExpSec * 1000) {
-      randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cfg.noExpSec + ' 秒沒經驗'); return;
+      if (idleTp('exp', cfg.noExpSec + ' 秒沒經驗')) return;
     }
     // 3. 沒怪
     if (cfg.noMobOn && !(curE && curE.noMobOn) && Date.now() - st.lastMobAt > cfg.noMobSec * 1000) {
-      randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, cfg.noMobSec + ' 秒附近沒怪'); return;
+      if (idleTp('mob', cfg.noMobSec + ' 秒附近沒怪')) return;
     }
     if (Date.now() - lastNeedLog > 600000) lastNeedLog = Date.now();
   }
