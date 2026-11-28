@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.4';
+  const VERSION = '2.11.5';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -891,7 +891,7 @@
       log('🧭 照記住的路線回' + label + '：' + routeText(pt.trail));
       await followRoute(pt.trail);
       if (W().mapId !== pt.mapId) throw new Error('照路線走完，還是不在' + label + '的地圖');
-      await walkBack(pt, label);
+      if (!pt.mapOnly) await walkBack(pt, label);
       return;
     }
     // 沒有這個點自己的路線 → 用記住的地圖連結查路走過去；
@@ -901,7 +901,7 @@
       let lastErr = null;
       for (let tries = 0; tries < 4; tries++) {
         const cur = W().mapId;
-        if (cur === pt.mapId) { await walkBack(pt, label); return; }
+        if (cur === pt.mapId) { if (!pt.mapOnly) await walkBack(pt, label); return; }
         const path = findPath(cur, pt.mapId, bad);
         if (!path || !path.length) break;
         const tr = { origin: { kind: 'map', mapId: cur }, steps: path };
@@ -909,7 +909,7 @@
         try {
           await followRoute(tr, bad);
           if (W().mapId !== pt.mapId) throw new Error('照地圖連結走完，還是不在' + label + '的地圖');
-          await walkBack(pt, label);
+          if (!pt.mapOnly) await walkBack(pt, label);
           return;
         } catch (e) {
           lastErr = e;
@@ -922,6 +922,7 @@
     const at = { map: pt.map, x: pt.x, y: pt.y };
     const blessed = items().find((x) => x.n.includes(cfg.backItem || '瞬間移動卷軸') && x.bless === 0 && !x.equipped);
     if (cfg.backBy === 'walk' || (cfg.backBy !== 'skill' && !blessed && pt.gx !== undefined && W() && W().mapId === pt.mapId)) {
+      if (pt.mapOnly && W() && W().mapId === pt.mapId) return;
       await walkBack(pt, label); return;
     }
     // 飛去指定座標：技能(指定傳送) MP 夠就用技能；MP 不足就改用受祝福卷軸（沒卷軸才退回硬放技能）
@@ -1693,7 +1694,7 @@
     const w = W();
     if (!w || sp.mapId === undefined) return;
     if (w.mapId !== sp.mapId) throw new Error('沒到「' + label + '」那張地圖（傳到了地圖 ' + w.mapId + '，應該是 ' + sp.mapId + '）');
-    if (sp.gx === undefined) return;
+    if (sp.gx === undefined || sp.mapOnly) return;   // 只要到那張地圖就好：不再走去座標點
     const me = w.self;
     if (me && cheb(me, sp) > 3) {
       try { await walkBack(sp, label); } catch (e) { throw new Error('到了地圖但走不到定點（' + sp.gx + ',' + sp.gy + '）：' + e.message); }
@@ -1850,12 +1851,15 @@
       return;
     }
     let sp = t.spot;
+    // ★沒有指定掛機中心、鎖定範圍、打完回中心、隨機偏移 → 一進到那張地圖就直接開始掛（ATS 自己會找怪），不再走去記住的座標點
+    const needPoint = !!((e.center && e.center.gx !== undefined) || e.lockOn || e.backCenter || (e.offOn && e.off > 0));
+    if (!needPoint) sp = Object.assign({}, sp, { mapOnly: true });
     if (e.offOn && e.off > 0) {
       const r = () => Math.round((Math.random() * 2 - 1) * e.off);
       sp = Object.assign({}, sp, { gx: sp.gx + r(), gy: sp.gy + r() });
     }
     const w = W();
-    if (w && w.mapId === sp.mapId) { if (cheb(selfEnt(), sp) > 3) await walkBack(sp, label); }
+    if (w && w.mapId === sp.mapId) { if (!sp.mapOnly && cheb(selfEnt(), sp) > 3) await walkBack(sp, label); }
     else if (t.bm) {
       log('🧭 去' + label + '：先傳到記憶座標「' + nm(t.bm.name) + '」');
       await goTo(t.bm, '記憶座標「' + nm(t.bm.name) + '」', true);
@@ -1865,7 +1869,8 @@
       await goTo(Object.assign({}, sp, { trail: null }), label, true);
     } else await travel(sp, label);
     await arrived(sp, entryLabel(e));
-    st.entryCenter = { mapId: t.spot.mapId, gx: t.spot.gx, gy: t.spot.gy };
+    if (sp.mapOnly) { const me = selfEnt(); st.entryCenter = me ? { mapId: W().mapId, gx: me.gx, gy: me.gy } : null; }
+    else st.entryCenter = { mapId: t.spot.mapId, gx: t.spot.gx, gy: t.spot.gy };
   }
   // 換到某一列（why＝原因）。supply＝先回村補給再過去
   async function goEntry(e, why, opts) {
