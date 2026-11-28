@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.5';
+  const VERSION = '2.10.7';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -1085,7 +1085,8 @@
   // 背包裡還有沒有要賣的
   function sellables() {
     const sellW = words(cfg.sellNames), keepW = words(cfg.keepNames).concat(cfg.supplies.map((s) => s.name).filter(Boolean));
-    return items().filter((it) => !it.equipped && (inList(it.n, cfg.sellList) || hit(it.n, sellW)) && !hit(it.n, keepW));
+    const now = Date.now(), ns = st.noSell || new Map();
+    return items().filter((it) => !it.equipped && (inList(it.n, cfg.sellList) || hit(it.n, sellW)) && !hit(it.n, keepW) && !((ns.get(base(it.n)) || 0) > now));
   }
   // 這次回村下一個要找的商人（找過的不再找）：
   //   1. 缺的補給 → 這個村莊記得「有賣」的商人，能一次買最多樣的先去（設定的商人優先、再來是近的）
@@ -1109,7 +1110,7 @@
     const pref = words(cfg.merchants);
     const rank = (n) => { const i = pref.findIndex((p) => n.includes(p)); return (i < 0 ? 99 : i) * 1000 + Math.min(999, npcDist(n)); };
     const want = (opts && opts.buy === false) ? [] : needs().filter((x) => !tried.has(x.s.name) && !poorSkip(x.s));
-    const toSell = sellables().length > 0;
+    const toSell = !(opts && opts.sellDone) && sellables().length > 0;   // 雜貨店、武器店都問過了，就不再為了賣東西到處找
     // 太遠的商人不去：亞丁大陸這種大地圖上有好幾個村莊，別跑去別的村莊找（就地補貨只找看得到的）
     const maxD = (opts && opts.maxD) || 0;
     const tooFar = (n) => { if (!maxD) return false; const d = npcDist(n); return d >= NPC_UNKNOWN ? !!(opts && opts.here) : d > maxD; };
@@ -1306,6 +1307,8 @@
   async function supplyTrip(why, opts) {
     if (st.busy) return;
     st.busy = '回村補給';
+    const sell0 = new Set(sellables().map((x) => base(x.n)));   // 這趟開始時要賣的東西
+    const ep0 = st.epoch || 0;
     const wasHunting = st.hunting || (opts && opts.resume);
     const here = opts && opts.here;   // 人已經在商人旁邊：就地買賣，不回村也不回練功點
     log((here ? '🛒 就地補貨：' : '🏠 回村補給：') + why);
@@ -1335,13 +1338,14 @@
       // 依這個村莊記得的商店挑商人：缺什麼就去找有賣的，賣完、買完就不再多跑
       const done = new Set(), tried = new Set();
       // ★回村一定先去「雜貨店」和「武器店」各一次（藥水、卷軸在雜貨店；箭在武器店，少數雜貨店也有箭）
+      let mustDone = 0;
       if (!here) {
         for (const word of ['雜貨', '武器']) {
           const me = selfEnt();
           const cands = npcNamesHere(word, false).filter((n) => !done.has(n))
             .map((n) => ({ n, d: npcDist(n) })).filter((x) => x.d <= 160).sort((a, b) => a.d - b.d);   // 大村莊（奇岩）的店離中心比較遠
           if (!cands.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
-          const n0 = cands[0].n; done.add(n0);
+          const n0 = cands[0].n; done.add(n0); mustDone++;
           log('🛒 回村必去：「' + n0 + '」');
           const npc = await findNpc(n0);
           if (!npc) { log('⚠ 找不到「' + n0 + '」'); continue; }
@@ -1352,7 +1356,7 @@
         }
       }
       for (let i = 0; i < 8; i++) {
-        const pick = nextMerchant(done, tried, { maxD: here ? 20 : 160, here });
+        const pick = nextMerchant(done, tried, { maxD: here ? 20 : 160, here, sellDone: !here && mustDone >= 2 });
         if (!pick) { if (!i) log('⚠ 這個村莊找不到可以買賣的商人（附近沒有名字有「商」的 NPC，也沒有記得的商店），只回村不買賣'); break; }
         done.add(pick.n);
         log('🛒 找「' + pick.n + '」：' + pick.why);
@@ -1406,6 +1410,13 @@
       closeShopUi();
       st.busy = '';
       st.lastExpAt = Date.now(); st.lastMobAt = Date.now();
+      // ★問過商人還是賣不掉的（商人不收）：30 分鐘內不再為了賣它去找商人，免得一直反覆找
+      const left = sellables().map((x) => base(x.n)).filter((n) => sell0.has(n));
+      if (left.length && (st.epoch || 0) === ep0) {   // 被停止中斷的不算
+        if (!st.noSell) st.noSell = new Map();
+        for (const n of left) st.noSell.set(n, Date.now() + 30 * 60000);
+        log('ℹ 這裡的商人不收：' + [...new Set(left)].join('、') + '（30 分鐘內不會再為了賣它們到處找商人）');
+      }
     }
   }
 
