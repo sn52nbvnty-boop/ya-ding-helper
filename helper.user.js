@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.4.6';
+  const VERSION = '2.4.7';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -467,8 +467,14 @@
     st.lastTpAt = Date.now();
     if (by === 'skill' && skillId) { cast(skillId); log('瞬移（技能）：' + why); }
     else {
-      const it = findItem(itemName || '瞬間移動卷軸', (x) => (x.bless === 0 ? 0 : 1)); // 先用一般的，留受祝福的回練功點
-      if (!it) { log('❌ 沒有「' + itemName + '」，無法瞬移'); return false; }
+      // ★亂飛（沒經驗／沒怪／保命／逃跑）只用「一般」瞬間移動卷軸，絕不碰「受祝福（祝瞬）」——
+      //   祝瞬一天才幾張、很珍貴，只留給「飛到指定座標」用。沒有一般的就不亂飛（不會偷用祝瞬）。
+      const word = itemName || '瞬間移動卷軸';
+      const it = items().filter((x) => word && x.n.includes(word) && !x.equipped && x.bless !== 0)[0];
+      if (!it) {
+        if (Date.now() - (st.noPlainTpAt || 0) > 30000) { st.noPlainTpAt = Date.now(); log('❌ 沒有「一般的' + word + '」可亂飛（祝瞬留著飛指定座標，不拿來亂飛）'); }
+        return false;
+      }
       useItem(it); log('瞬移（' + it.n + '）：' + why);
     }
     const ok = await teleported(5000);
