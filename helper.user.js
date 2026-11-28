@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.4.7';
+  const VERSION = '2.4.8';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -63,6 +63,11 @@
     tpBy: 'item',              // 瞬移方式：item／skill
     tpItem: '瞬間移動卷軸',
     tpSkill: 5,
+    skillMpPct: 20,            // 用技能（瞬移／回村／回練功點／解毒…）時，MP 低於這個 % 就改用道具
+    // --- 中毒自動解毒（技能 MP 不足就用道具）---
+    cureOn: true,
+    cureSkill: 0,              // 解毒術技能編號（0＝不用技能，只用道具）
+    cureItems: '解毒藥水,安特的樹枝,解毒劑',   // 解毒道具（逗號分隔，依序找）
     // --- 被玩家攻擊 ---
     pvpOn: true,
     pvpPet: true,              // 玩家的寵物、召喚怪打我也算
@@ -462,11 +467,14 @@
   function cast(id, extra) { send(Object.assign({ t: 'skill.cast', skillId: Number(id) }, extra || {})); }
   const teleported = (ms) => waitMsg((m) => m.t === 'world.teleport' || m.t === 'world.map' || m.t === 'world.enter', ms);
 
+  // 放技能的 MP 夠不夠：MP 低於 skillMpPct% 就改用道具（讀不到上限就當夠）
+  function mpEnough() { return !st.maxMp || st.mp * 100 / st.maxMp >= (cfg.skillMpPct || 0); }
   async function randomTp(by, itemName, skillId, why) {
     if (Date.now() - st.lastTpAt < 3000) return false;
     st.lastTpAt = Date.now();
-    if (by === 'skill' && skillId) { cast(skillId); log('瞬移（技能）：' + why); }
+    if (by === 'skill' && skillId && mpEnough()) { cast(skillId); log('瞬移（技能）：' + why); }
     else {
+      if (by === 'skill' && skillId) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具瞬移');
       // ★亂飛（沒經驗／沒怪／保命／逃跑）只用「一般」瞬間移動卷軸，絕不碰「受祝福（祝瞬）」——
       //   祝瞬一天才幾張、很珍貴，只留給「飛到指定座標」用。沒有一般的就不亂飛（不會偷用祝瞬）。
       const word = itemName || '瞬間移動卷軸';
@@ -483,8 +491,9 @@
     return !!ok;
   }
   async function goHome() {
-    if (cfg.homeBy === 'skill' && cfg.homeSkill) cast(cfg.homeSkill);
+    if (cfg.homeBy === 'skill' && cfg.homeSkill && mpEnough()) cast(cfg.homeSkill);
     else {
+      if (cfg.homeBy === 'skill' && cfg.homeSkill) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具回村');
       const it = findItem(cfg.homeItem);
       if (!it) throw new Error('背包沒有「' + cfg.homeItem + '」');
       useItem(it);
@@ -556,11 +565,13 @@
     if (cfg.backBy === 'walk' || (cfg.backBy !== 'skill' && !blessed && pt.gx !== undefined && W() && W().mapId === pt.mapId)) {
       await walkBack(pt, label); return;
     }
-    if (cfg.backBy === 'skill' && cfg.backSkill) cast(cfg.backSkill, { at });
-    else {
-      if (!blessed) throw new Error('沒有「受祝福的' + (cfg.backItem || '瞬間移動卷軸') + '」，而且' + label + '在別張地圖，回不去');
+    // 飛去指定座標：技能(指定傳送) MP 夠就用技能；MP 不足就改用受祝福卷軸（沒卷軸才退回硬放技能）
+    if (cfg.backBy === 'skill' && cfg.backSkill && (mpEnough() || !blessed)) cast(cfg.backSkill, { at });
+    else if (blessed) {
+      if (cfg.backBy === 'skill') log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用受祝福卷軸飛回');
       useItem(blessed, { at });
     }
+    else throw new Error('沒有「受祝福的' + (cfg.backItem || '瞬間移動卷軸') + '」' + (cfg.backBy === 'skill' ? '、MP 也不足' : '') + '，而且' + label + '在別張地圖，回不去');
     if (!(await teleported(10000))) throw new Error('傳送到' + label + '沒有成功');
     await sleep(2000);
   }
@@ -1686,11 +1697,13 @@
       st.pendingTp = { kind: 'npc', at: now, step: Object.assign(talkStep(), { go: m.id }) };
     } else if (m.t === 'item.use') {
       const it = st.inv.get(m.id), n = it ? nm(it.name) : '';
+      if (hit(n, words(cfg.cureItems))) watchCure();   // 用解毒道具 → 準備學「中毒圖示」
       if (/回家/.test(n)) st.pendingTp = { kind: 'home', at: now };
       else if (m.at) st.pendingTp = { kind: 'at', at: now, to: m.at };
       else if (/瞬間移動|傳送/.test(n)) st.pendingTp = { kind: 'tp', at: now };
     } else if (m.t === 'skill.cast') {
       const sid = Number(m.skillId);
+      if (curSkillId() && sid === curSkillId()) watchCure();   // 放解毒術 → 準備學「中毒圖示」
       if (cfg.homeSkill && sid === Number(cfg.homeSkill)) st.pendingTp = { kind: 'home', at: now };
       else if ([5, 69, Number(cfg.tpSkill), Number(cfg.backSkill)].includes(sid)) st.pendingTp = { kind: m.at ? 'at' : 'tp', at: now, to: m.at };
     }
@@ -1894,6 +1907,53 @@
     }
   }
 
+  // ======================= 中毒自動解毒 =======================
+  // buff/debuff 圖示沒有名字（只有圖庫座標），所以用「自動學習」：玩家（或輔助）解毒那一次，
+  // 記住「解毒前有、解毒後消失」的那個圖示＝中毒圖示；之後看到它就自動解毒（技能 MP 夠用技能、不夠用道具）。
+  function buffIcons() {
+    try {
+      return [...document.querySelectorAll('#wl-buffs .b')].map((b) => {
+        const s = b.querySelector('span[style*="background-image"]'); if (!s) return '';
+        const stl = s.getAttribute('style') || '';
+        const img = (stl.match(/background-image:\s*url\(["']?([^"')]+)/) || [])[1] || '';
+        const pos = (stl.match(/background-position:\s*([^;]+)/) || [])[1] || '';
+        return img.split('/').pop() + '|' + pos.trim();
+      }).filter(Boolean);
+    } catch (e) { return []; }
+  }
+  const POISON_KEY = 'ydHelper.poisonIcon';
+  function poisonIcon() { try { return localStorage.getItem(POISON_KEY) || ''; } catch (e) { return ''; } }
+  function isPoisoned() { const p = poisonIcon(); return !!p && buffIcons().indexOf(p) >= 0; }
+  function watchCure() { st.cureWatch = { before: buffIcons(), at: Date.now() }; }   // 解毒前快照
+  function learnPoison() {
+    const w = st.cureWatch; if (!w) return;
+    if (Date.now() - w.at < 1200) return;                 // 等圖示更新
+    st.cureWatch = null;
+    const now = buffIcons();
+    const gone = w.before.filter((x) => now.indexOf(x) < 0);
+    if (gone.length === 1 && gone[0] !== poisonIcon()) {  // 剛好少一個 → 那就是中毒圖示
+      try { localStorage.setItem(POISON_KEY, gone[0]); log('📖 記住「中毒」圖示了，之後會自動解毒'); } catch (e) { /* 忽略 */ }
+    }
+  }
+  // 解毒術技能編號：有設就用設的，沒設就自動找角色會的技能裡名字含「解毒」的
+  function curSkillId() {
+    if (cfg.cureSkill) return Number(cfg.cureSkill);
+    for (const id of (st.skills || [])) if (/解毒/.test(skillLabel(id) || '')) return id;
+    return 0;
+  }
+  function cureCheck() {
+    if (!cfg.cureOn || st.busy || st.dead) return false;
+    if (!isPoisoned()) return false;
+    if (Date.now() - (st.cureAt || 0) < 4000) return false;
+    st.cureAt = Date.now();
+    const sk = curSkillId();
+    if (sk && mpEnough()) { cast(sk); log('💊 中毒 → 解毒術'); return true; }
+    for (const name of words(cfg.cureItems)) { const it = findItem(name); if (it) { useItem(it); log('💊 中毒 → 用「' + it.n + '」解毒' + (sk ? '（MP 不足改用道具）' : '')); return true; } }
+    if (sk) { cast(sk); log('💊 中毒 → 解毒術（沒有解毒道具）'); return true; }
+    if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，但沒有解毒術也沒有解毒藥水'); }
+    return false;
+  }
+
   // ======================= 危險判斷、就地補貨、自動開 ATS =======================
   function dangerCheck(noMove) {
     if (!st.dangerAt) st.dangerAt = new Map();
@@ -2000,6 +2060,7 @@
     try { reconnectCheck(); } catch (e) { /* 忽略 */ }   // 斷線自動重整（即使還沒接上遊戲也要跑）
     if (!WL) return;
     recordSpell();   // 有放到技能就記住它的中文名（永久）
+    learnPoison();   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
     const me = selfEnt();
     if (me && (me.dead || st.hp === 0 && st.maxHp > 0)) {
       if (!st.dead) { st.dead = true; log('💀 角色死亡'); if (cfg.on && cfg.stopOnDeath && !(SL().length && ROT().afterDeath)) notify('角色死亡，輔助暫停'); }
@@ -2025,7 +2086,7 @@
     if (st.dead) return;
     // ★安全網：只要角色活著，HP／MP 低於設定就補血／喝水（不移動、不瞬移），
     //   不管輔助有沒有開、ATS 有沒有開 → 避免「停了輔助或關了 ATS 還被怪打」而死掉。
-    if (!st.busy) { try { dangerCheck(true); } catch (e) { /* 忽略 */ } }
+    if (!st.busy) { try { dangerCheck(true); cureCheck(); } catch (e) { /* 忽略 */ } }   // 保命＋自動解毒（各模式、ATS 開不開都做）
     if (!cfg.on) return;
     // 半自動：只喝水、整理背包；買賣等你自己打開商店
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
