@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.7';
+  const VERSION = '2.11.8';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2370,7 +2370,10 @@
   function poisonIcon() { try { return localStorage.getItem(POISON_KEY) || ''; } catch (e) { return ''; } }
   function isPoisoned() {
     const me = selfEnt();
-    if (me && me.obj && typeof me.obj.poison === 'boolean') return me.obj.poison;   // 遊戲直接告訴我們有沒有中毒
+    // 實測（2026-11-29，看遊戲原始碼）：角色變綠色＝中毒。伺服器送 obj.poison{id,green} 更新角色的 green，
+    // 遊戲照它把角色塗綠。obj.poison 只是角色剛出現時的舊資料，解毒後不會變，不能拿來判斷。
+    if (me && typeof me.green === 'boolean') return me.green;
+    if (me && me.obj && typeof me.obj.poison === 'boolean') return me.obj.poison;
     const p = poisonIcon(); return !!p && buffIcons().indexOf(p) >= 0;               // 舊方法：學到的中毒圖示
   }
   function watchCure() { st.cureWatch = { before: buffIcons(), at: Date.now() }; }   // 解毒前快照
@@ -2403,7 +2406,7 @@
     }
     st.cureAt = Date.now();
     const sk = curSkillId();
-    const done = () => { st.cureTries = (st.cureTries || 0) + 1; const me = selfEnt(); if (me && me.obj) { try { delete me.obj.poison; } catch (x) { /* 忽略 */ } } return true; };
+    const done = () => { st.cureTries = (st.cureTries || 0) + 1; const me = selfEnt(); if (me && typeof me.green !== 'boolean' && me.obj) { try { delete me.obj.poison; } catch (x) { /* 忽略 */ } } return true; };
     if (sk && mpEnough()) { cast(sk); log('💊 中毒 → 解毒術'); return done(); }
     for (const name of words(cfg.cureItems)) { const it = findItem(name); if (it) { useItem(it); log('💊 中毒 → 用「' + it.n + '」解毒' + (sk ? '（MP 不足改用道具）' : '')); return done(); } }
     if (sk) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，MP 不夠放解毒術，也沒有解毒藥水'); } return false; }
