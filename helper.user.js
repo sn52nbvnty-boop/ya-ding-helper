@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.7.1';
+  const VERSION = '2.7.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -327,9 +327,21 @@
   }
   // 每秒：補血、加速、死掉復活（只送技能/道具，不會移動）
   function petCare() {
-    if (st.busy || st.dead) return;
+    if (st.dead) return;
     const now = Date.now(), pets = myPets();
     if (!pets.length) return;
+    // 新出現的寵物（剛領出來、剛召喚）→ 自動改成「攻擊姿態」，不然寵物會停在「休息」不動。
+    // 遊戲的指令跟你在寵物選單按「攻擊姿態」一模一樣（實測錄到的）。
+    if (!st.petAggro) st.petAggro = new Set();
+    const fresh = pets.filter((e) => !e.dead && !st.petAggro.has(e.obj.id));
+    if (fresh.length && now - (st.petAggroAt || 0) > 1500) {
+      st.petAggroAt = now;
+      const e = fresh[0]; st.petAggro.add(e.obj.id);
+      send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' });
+      log('🐾 寵物「' + nm(e.obj.name) + '」改成攻擊姿態');
+      return;
+    }
+    if (st.busy) return;
     if (cfg.petHealOn && cfg.petHealSkill && now - (st.petHealAt || 0) > 3000) {
       const hurt = pets.find((e) => !e.dead && petHpOf(e) < cfg.petHealPct);
       if (hurt) { st.petHealAt = now; castOnPet(cfg.petHealSkill, hurt); if (now - (st.petHealLog || 0) > 10000) { st.petHealLog = now; log('🐾 寵物血 ' + petHpOf(hurt) + '% → 補血'); } return; }
