@@ -1,1 +1,1 @@
-{"ver": 3, "notes": "第3版：黑名單「被打才飛」、下拉選單滾輪不會改值、技能改中文下拉、關 ATS 也會補血、全白天不閃爍", "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v3/ya-ding-helper.exe", "exe_sha": "30678335a6b1c2227f37bc9accb8ea7ab9c227a81b88fe3ac5c0ad3a66f652b6", "js": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v3/helper.user.js"}
+{ "ver": 4, "notes": "第4版（js 熱修）：半自動重新定義（只擋自動回村與自動走回掛機，其他功能照各自開關；半自動也會補寵物血）、修ATS沒開每秒報錯的bug、斷線自動重整網頁、掛機路線誤記(寵物/商人被當傳送師)清理、全白天熱更新不閃", "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js" }
