@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.4.9';
+  const VERSION = '2.5.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -472,19 +472,20 @@
   async function randomTp(by, itemName, skillId, why) {
     if (Date.now() - st.lastTpAt < 3000) return false;
     st.lastTpAt = Date.now();
-    // 有設技能就優先用技能（MP 夠）；沒設技能或 MP 不足 → 用道具。by 參數保留相容，實際以「有沒有設技能」為準。
-    if (skillId && mpEnough()) { cast(skillId); log('瞬移（技能）：' + why); }
+    // 優先順序由 by 決定（'skill'＝技能優先／'item'＝道具優先）；技能一律看 MP，不足就改用道具。
+    // ★亂飛只用「一般」瞬間移動卷軸，絕不碰珍貴的「受祝福（祝瞬）」——祝瞬只留給「飛到指定座標」。
+    const word = itemName || '瞬間移動卷軸';
+    const plain = items().filter((x) => word && x.n.includes(word) && !x.equipped && x.bless !== 0)[0];
+    const skillReady = !!(skillId && mpEnough());
+    const useSkill = by === 'skill' ? skillReady : !plain;   // 技能優先：MP 夠就用技能；道具優先：沒一般卷軸了才退用技能
+    if (useSkill && skillId) { cast(skillId); log('瞬移（技能）：' + why + (by === 'item' ? '（沒一般卷軸，改用技能）' : '')); }
+    else if (plain) {
+      if (by === 'skill' && skillId && !skillReady) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具瞬移');
+      useItem(plain); log('瞬移（' + plain.n + '）：' + why);
+    }
     else {
-      if (skillId) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具瞬移');
-      // ★亂飛（沒經驗／沒怪／保命／逃跑）只用「一般」瞬間移動卷軸，絕不碰「受祝福（祝瞬）」——
-      //   祝瞬一天才幾張、很珍貴，只留給「飛到指定座標」用。沒有一般的就不亂飛（不會偷用祝瞬）。
-      const word = itemName || '瞬間移動卷軸';
-      const it = items().filter((x) => word && x.n.includes(word) && !x.equipped && x.bless !== 0)[0];
-      if (!it) {
-        if (Date.now() - (st.noPlainTpAt || 0) > 30000) { st.noPlainTpAt = Date.now(); log('❌ 沒有「一般的' + word + '」可亂飛（祝瞬留著飛指定座標，不拿來亂飛）'); }
-        return false;
-      }
-      useItem(it); log('瞬移（' + it.n + '）：' + why);
+      if (Date.now() - (st.noPlainTpAt || 0) > 30000) { st.noPlainTpAt = Date.now(); log('❌ 沒有「一般的' + word + '」可亂飛（祝瞬留著飛指定座標，不拿來亂飛）'); }
+      return false;
     }
     const ok = await teleported(5000);
     st.lastExpAt = Date.now(); st.lastMobAt = Date.now();
