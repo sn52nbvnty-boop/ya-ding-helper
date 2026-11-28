@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.3';
+  const VERSION = '2.10.4';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -880,7 +880,7 @@
   }
   async function goTo(pt, label, plain) {
     const w0 = W();
-    if (!plain && pt.trail && pt.trail.steps && pt.trail.steps.length && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId) {
+    if (!plain && pt.trail && pt.trail.steps && pt.trail.steps.length && w0 && pt.mapId !== undefined && w0.mapId !== pt.mapId && (pt.trail.origin.mapId === w0.mapId || costFromHere(pt) === Infinity)) {   // 不在路線起點、但走得到 → 改用下面的地圖連結從這裡找路
       log('🧭 照記住的路線回' + label + '：' + routeText(pt.trail));
       await followRoute(pt.trail);
       if (W().mapId !== pt.mapId) throw new Error('照路線走完，還是不在' + label + '的地圖');
@@ -1682,7 +1682,8 @@
     const plan = spotPlan(sp);
     if (!plan.ok) throw new Error(label + '去不了：' + plan.why);
     const w = W();
-    if (plan.home && w.mapId !== sp.mapId && w.mapId !== homeMapId() && !(sp.trail && w.mapId === sp.trail.origin.mapId)) {
+    // 從現在的位置走得到（同一張地圖、或照記住的入口一路走過去，例如地監 1 樓→2 樓）就直接走，不先回村
+    if (plan.home && w.mapId !== sp.mapId && w.mapId !== homeMapId() && !(sp.trail && w.mapId === sp.trail.origin.mapId) && costFromHere(sp) === Infinity) {
       log('🏠 先回村，再去' + label);
       await goHome();
     }
@@ -2883,7 +2884,12 @@
       const e = SL().find((x) => x.id === arg);
       if (!e) { log('❌ 找不到這一列掛機點'); return; }
       if (st.busy) { log('⚠ 正在' + st.busy + '，等一下再試'); return; }
-      if (a === 'testEntry' && e.key !== 'here') { log('🧪 試走「' + entryLabel(e) + '」：先回村補給，再過去'); supplyTrip('試走', { target: e, resume: true }); st.curSpot = e.id; return; }
+      if (a === 'testEntry' && e.key !== 'here') {
+        // 從現在的位置走得到 → 直接走過去（不回村）；走不到才先回村補給再過去
+        const t = entryTarget(e);
+        if (t.spot && costFromHere(t.spot) !== Infinity) { log('🧪 試走「' + entryLabel(e) + '」：從現在的位置直接走過去'); goEntry(e, '試走', { hunt: true }); return; }
+        log('🧪 試走「' + entryLabel(e) + '」：從這裡走不到，先回村補給，再過去'); supplyTrip('試走', { target: e, resume: true }); st.curSpot = e.id; return;
+      }
       goEntry(e, '手動換點', { hunt: true }); return;
     }
     if (a === 'survey') return survey();
