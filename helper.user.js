@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.8';
+  const VERSION = '2.12.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2407,7 +2407,7 @@
     st.cureAt = Date.now();
     const sk = curSkillId();
     const done = () => { st.cureTries = (st.cureTries || 0) + 1; const me = selfEnt(); if (me && typeof me.green !== 'boolean' && me.obj) { try { delete me.obj.poison; } catch (x) { /* 忽略 */ } } return true; };
-    if (sk && mpEnough()) { cast(sk); log('💊 中毒 → 解毒術'); return done(); }
+    if (sk && mpEnough()) { const me = selfEnt(); if (me && me.obj) castOnPet(sk, me); else cast(sk); log('💊 中毒 → 解毒術'); return done(); }
     for (const name of words(cfg.cureItems)) { const it = findItem(name); if (it) { useItem(it); log('💊 中毒 → 用「' + it.n + '」解毒' + (sk ? '（MP 不足改用道具）' : '')); return done(); } }
     if (sk) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，MP 不夠放解毒術，也沒有解毒藥水'); } return false; }
     if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，但沒有解毒術也沒有解毒藥水'); }
@@ -2416,7 +2416,12 @@
 
   // ======================= 危險判斷、就地補貨、自動開 ATS =======================
   // 補血用的那幾列（HP、不是瞬移／回村道具）
-  function healRows() { return (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0 && r.stat !== 'mp' && !/瞬間移動|傳送回家/.test(r.item)); }
+  const HEAL_SKILL_RE = /（技能(\d+)）$/;   // 危險判斷選了治癒技能：存成「✨初級治癒術（技能1）」
+  function dangerRows() {   // 第 13 版主程式起照清單由上往下；舊設定照以前（% 最低的先）
+    const L = (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0);
+    return cfg.dangerOrder ? L : L.slice().sort((a, b) => a.pct - b.pct);
+  }
+  function healRows() { return (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0 && r.stat !== 'mp' && !/瞬間移動|傳送回家/.test(r.item) && !HEAL_SKILL_RE.test(r.item)); }
   function hpPct() { return st.maxHp ? st.hp * 100 / st.maxHp : 100; }
   // HP 低於補血線、身上卻沒有任何補血道具 → 回傳缺的道具名稱（不缺回傳 ''）
   function hpLowNoPot() {
@@ -2445,7 +2450,7 @@
   }
   function dangerCheck(noMove) {
     if (!st.dangerAt) st.dangerAt = new Map();
-    const rows = (cfg.dangers || []).filter((r) => r && r.item && r.pct > 0).slice().sort((a, b) => a.pct - b.pct);
+    const rows = dangerRows().filter((r) => /瞬間移動|傳送回家/.test(r.item));
     for (const r of rows) {
       const mp = r.stat === 'mp';
       const cur = mp ? st.mp : st.hp, max = mp ? st.maxMp : st.maxHp;
@@ -2468,7 +2473,51 @@
       }
       return true;
     }
-    return false;
+    return Date.now() - (st.healSentAt || 0) < 1200;   // 剛補過血：這一輪先不做別的（跟以前一樣）
+  }
+  // ★補血（藥水／治癒技能）：每 0.1 秒看一次，冷卻一過就補，不用設間隔。
+  //   實測（2026-11-29）：紅水伺服器冷卻約 0.7～0.8 秒，太快送會被吃掉不算。
+  //   做法：先用 0.7 秒；送出後看藥水有沒有少 → 沒少（被擋）就拉長一點、馬上再補；有少就慢慢縮短，貼著最短冷卻。
+  //   直接送、不排隊（不算進「每分鐘最多幾個動作」，保命優先）。
+  function healTick() {
+    if (disposed || !net || st.dead || !W() || !selfEnt()) return;
+    const now = Date.now();
+    const pd = st.potPend;
+    if (pd && now - pd.at >= 450) {
+      st.potPend = null;
+      const it = findItem(pd.name);
+      const cnt = it ? (it.count || 0) : 0;
+      if (cnt < pd.count) st.potGap = Math.max(550, (st.potGap || 700) - 15);       // 有吃到 → 縮短一點
+      else { st.potGap = Math.min(1500, (st.potGap || 700) + 40); st.potNext = now; }   // 被擋 → 拉長、馬上再補
+    }
+    for (const r of dangerRows()) {
+      if (/瞬間移動|傳送回家/.test(r.item)) continue;
+      const mp = r.stat === 'mp';
+      const cur = mp ? st.mp : st.hp, max = mp ? st.maxMp : st.maxHp;
+      if (!max || cur * 100 / max >= r.pct) continue;
+      const what = (mp ? 'MP ' : 'HP ') + cur + '/' + max + ' 低於 ' + r.pct + '%';
+      const sk = HEAL_SKILL_RE.exec(r.item);
+      if (sk) {
+        if (mp || !mpEnough()) continue;                     // MP 不夠 → 換下一條（例如藥水）
+        if (now < (st.healSkillNext || 0)) return;
+        const me = selfEnt(); if (!me.obj) return;
+        castOnPet(Number(sk[1]), me);                          // 對自己放（跟遊戲點自己一樣：targetId＋座標）
+        st.healSkillNext = now + 1000; st.healSentAt = now;
+        if (now - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = now; log('⚠ ' + what + ' → 放「' + r.item.replace(/^✨/, '') + '」'); }
+        return;
+      }
+      const it = findItem(r.item);
+      if (!it) {
+        if (now - (st.dangerMissAt || 0) > 30000) { st.dangerMissAt = now; log('❌ ' + what + '，但背包沒有「' + r.item + '」'); }
+        continue;
+      }
+      if (st.potPend || now < (st.potNext || 0)) return;
+      try { net.send({ t: 'item.use', id: it.id }); } catch (e) { return; }
+      st.potPend = { name: r.item, count: it.count || 0, at: now };
+      st.potNext = now + (st.potGap || 700); st.healSentAt = now;
+      if (now - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = now; log('⚠ ' + what + ' → 用「' + it.n + '」'); }
+      return;
+    }
   }
   function localBuy() {
     if (!cfg.supplyOn || !st.invKnown) return;
@@ -2920,6 +2969,7 @@
   } catch (e) { /* 改用輪詢 */ }
   const poll = setInterval(() => { if (window.__wl) attach(window.__wl); if (document.body && !EMBED) buildUi(); if (WL && (panel || EMBED)) clearInterval(poll); }, 500);
   const tickTimer = setInterval(tick, 1000);
+  const healTimer = setInterval(() => { try { healTick(); } catch (e) { /* 忽略 */ } }, 100);
   const sampleTimer = setInterval(sample, 250);
   function dispose() {
     disposed = true;
@@ -2928,7 +2978,7 @@
     for (const w of waiters.splice(0)) { try { w.res(null); } catch (e) { /* 忽略 */ } }
     // 全白天：攔截保留，交給新版 applyDay 依 __ydDay 判斷（不重複攔截、也不會每次熱更新閃一下黑），
     // 原本的 darkness 一直存在 w.__ydDarkOrig，關掉全白天時才還原；不要在這裡 delete 把原值弄丟。
-    clearInterval(poll); clearInterval(tickTimer); clearInterval(sampleTimer);
+    clearInterval(poll); clearInterval(tickTimer); clearInterval(sampleTimer); clearInterval(healTimer);
     outQ.length = 0;
     if (panel) { try { panel.remove(); document.getElementById('ydh-btn')?.remove(); } catch (e) { /* 忽略 */ } }
     return { st, DESC };
