@@ -1,9 +1,9 @@
 {
- "ver": 12,
- "notes": "第12版：到了指定地圖就直接開始掛機；遊戲邏輯小更新所有電腦自動同步不用換主程式。",
- "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v12/ya-ding-helper.exe",
- "exe_sha": "83f65abd901ff0cf3750bae3d8c14d1dd2039eaa51f973ada65e6a927ffcdf7e",
+ "ver": 13,
+ "notes": "第13版：修掉一直跳出的空白小視窗；危險判斷可用▲▼排順序、可選治癒技能、補血不用設間隔（自動抓最短冷卻）。",
+ "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v13/ya-ding-helper.exe",
+ "exe_sha": "e17f84307cb504feec566b99129c9ab7a1a76cf3b1eecc58b3c01b14cb163654",
  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "b5969bf7675cad719561729c648380b7625dc1845f10cacaf76148b003e327fb",
+ "js_sha": "0d49e672df05750e4f6702e6bb2ebb92bc7dfc444d68b51737bbbef0eb648951",
  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
