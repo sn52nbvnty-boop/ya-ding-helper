@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.0';
+  const VERSION = '2.11.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -570,10 +570,15 @@
   // 放了技能 3.5 秒內角色瞬間跳很遠（或換地圖）→ 記住「這個技能會傳到哪」。隨機瞬移、指定傳送、回村技能不算。
   const SKILLTP_KEY = 'ydHelper.skillTp';
   const SKILLTP_SEED = { 131: { name: '世界樹的呼喚', mapId: 4, gx: 485, gy: 170, approx: true } };   // 大概位置（眠龍洞穴入口附近），放過一次就換成精確位置
-  function skillTps() { let o = {}; try { o = JSON.parse(localStorage.getItem(SKILLTP_KEY) || '{}') || {}; } catch (e) { /* 忽略 */ } return Object.assign({}, SKILLTP_SEED, o); }
+  function skillTps() {
+    let o = {}; try { o = JSON.parse(localStorage.getItem(SKILLTP_KEY) || '{}') || {}; } catch (e) { /* 忽略 */ }
+    for (const k of Object.keys(o)) if (!/傳送|呼喚|瞬間|回家|召回/.test(o[k].name || '')) delete o[k];   // 清掉以前誤記的（例如解毒術）
+    return Object.assign({}, SKILLTP_SEED, o);
+  }
   function watchSkillTp(sid, m) {
     if (!sid || m.at || m.targetId) return;
     if ([5, 69, Number(cfg.tpSkill), Number(cfg.backSkill), Number(cfg.homeSkill)].includes(sid)) return;
+    if (!/傳送|呼喚|瞬間|回家|召回/.test(skillLabel(sid) || '')) return;   // 只記傳送類技能（不然放解毒術剛好走樓梯會被誤記）
     const w = W(), me = selfEnt(); if (!w || !me) return;
     const from = { mapId: w.mapId, gx: me.gx, gy: me.gy };
     setTimeout(() => {
@@ -2458,7 +2463,10 @@
         const R = ROT(), noPets = !myPets().some((e) => !e.dead);
         const wantSupply = R.startSupply !== false && !t.here;
         const atSpot = t.here || (t.spot && w && me && w.mapId === t.spot.mapId && cheb(me, t.spot) <= 15);
-        if (atSpot && (!wantSupply || (!needs().length && !(R.startPets && noPets)))) {
+        // 已經在練功點、補給都還高於「少於幾個就回村」→ 直接開始練（不白跑回村）
+        const bowNow = usingBow();
+        const lowNow = cfg.supplies.some((s) => s.name && s.min > 0 && (!s.bow || bowNow) && countOf(s.name) < s.min && !poorSkip(s));
+        if (atSpot && (!wantSupply || (!lowNow && !(R.startPets && noPets)))) {
           st.curSpot = first.id; st.spotSince = Date.now(); st.spotTpAt = Date.now();
           const sp = spotHere();
           if (t.here) st.hereSpot = sp;
@@ -2911,7 +2919,7 @@
       if (a === 'testEntry' && e.key !== 'here') {
         // 從現在的位置走得到 → 直接走過去（不回村）；走不到才先回村補給再過去
         const t = entryTarget(e);
-        if (t.spot && costFromHere(t.spot) !== Infinity) { log('🧪 試走「' + entryLabel(e) + '」：從現在的位置直接走過去'); goEntry(e, '試走', { hunt: true }); return; }
+        if (t.spot && costFromHere(t.spot) !== Infinity) { log('🧪 試走「' + entryLabel(e) + '」：從現在的位置直接走過去（不補給）'); goEntry(e, '試走', { hunt: true, noSupply: true }); return; }
         log('🧪 試走「' + entryLabel(e) + '」：從這裡走不到，先回村補給，再過去'); supplyTrip('試走', { target: e, resume: true }); st.curSpot = e.id; return;
       }
       goEntry(e, '手動換點', { hunt: true }); return;
