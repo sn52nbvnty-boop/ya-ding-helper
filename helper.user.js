@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.6.1';
+  const VERSION = '2.7.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -487,6 +487,7 @@
       if (Date.now() - (st.noPlainTpAt || 0) > 30000) { st.noPlainTpAt = Date.now(); log('❌ 沒有「一般的' + word + '」可亂飛（祝瞬留著飛指定座標，不拿來亂飛）'); }
       return false;
     }
+    st.lastExpAt = Date.now(); st.lastMobAt = Date.now();   // 送出就先重算，等傳送結果的這幾秒不會再飛一次
     const ok = await teleported(5000);
     st.lastExpAt = Date.now(); st.lastMobAt = Date.now();
     if (ok) setTimeout(afterRandomTp, 1500);   // 掛機中心跟著換（有鎖定範圍的除外）
@@ -772,7 +773,8 @@
       if (b) return { n: b.n, why: '賣東西' };
     }
     // 3. 沒打開過商店的商人
-    const left = want.filter((x) => !shopsHere().some((s) => sellsIt(s.sells, x.s.name)));
+    // ★只算「這個村莊」的商店（大地圖上別的村莊有賣不算），不然會以為有人賣、就不去問這村的商人，結果什麼都沒買就走
+    const left = want.filter((x) => !shopsHere().some((s) => !tooFar(s.n) && sellsIt(s.sells, x.s.name)));
     if (left.length || toSell) {
       const unknown = (n) => {
         if (done.has(n) || tooFar(n)) return false;
@@ -1944,7 +1946,11 @@
   }
   const POISON_KEY = 'ydHelper.poisonIcon';
   function poisonIcon() { try { return localStorage.getItem(POISON_KEY) || ''; } catch (e) { return ''; } }
-  function isPoisoned() { const p = poisonIcon(); return !!p && buffIcons().indexOf(p) >= 0; }
+  function isPoisoned() {
+    const me = selfEnt();
+    if (me && me.obj && typeof me.obj.poison === 'boolean') return me.obj.poison;   // 遊戲直接告訴我們有沒有中毒
+    const p = poisonIcon(); return !!p && buffIcons().indexOf(p) >= 0;               // 舊方法：學到的中毒圖示
+  }
   function watchCure() { st.cureWatch = { before: buffIcons(), at: Date.now() }; }   // 解毒前快照
   function learnPoison() {
     const w = st.cureWatch; if (!w) return;
@@ -1963,7 +1969,7 @@
     return 0;
   }
   function cureCheck() {
-    if (!cfg.cureOn || st.busy || st.dead) return false;
+    if (!cfg.cureOn || st.dead) return false;   // 走路、回村途中也解毒（喝藥水不會打斷移動）
     if (!isPoisoned()) return false;
     if (Date.now() - (st.cureAt || 0) < 4000) return false;
     st.cureAt = Date.now();
@@ -2088,26 +2094,84 @@
   // 選角畫面是遊戲載入後才動態生成的，為避免誤點到「刪除角色」等按鈕，這裡只負責重整，不盲目點選角。
   const DISC_RE = /遊戲已關閉|請按\s*F5|刷新網頁|連線已?中斷|連線逾時|重新連線|連線中斷/;
   function inGameNow() { const w = W(); return !!(w && w.self); }
+  // 斷線了沒：遊戲的連線關掉了，或畫面中間跳出「遊戲已關閉，請按F5」那個框。
+  // ★斷線後遊戲畫面（角色）還留在底下，所以不能用「角色還在」判斷沒斷線（以前就是這樣才一直不重整）。
+  //   只看那個彈出框的字，不看整頁（聊天室有人打「請按F5」不會誤判）。
+  function disconnected() {
+    try { const ws = net && net.ws; if (ws && ws.readyState === 3) return '連線已關閉'; } catch (e) { /* 忽略 */ }
+    try {
+      for (const el of document.querySelectorAll('.wl-centry__popup, .m-csb')) {
+        if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') continue;   // 沒顯示的不算
+        const t = el.innerText || '';
+        if (DISC_RE.test(t)) return t.replace(/\s+/g, ' ').trim().slice(0, 30);
+      }
+    } catch (e) { /* 忽略 */ }
+    if (!inGameNow()) {   // 還沒進遊戲（例如載入失敗的頁面）：整頁找斷線字樣
+      try { const t = (document.body && document.body.innerText) || ''; if (/遊戲已關閉|請按\s*F5/.test(t)) return '畫面顯示斷線'; } catch (e) { /* 忽略 */ }
+    }
+    return '';
+  }
   function reconnectCheck() {
     if (cfg.reconnectOn === false) return;
-    if (inGameNow()) { st.discSeen = 0; return; }   // 在遊戲裡就不管
-    let txt = '';
-    try { txt = (document.body && document.body.innerText) || ''; } catch (e) { return; }
-    if (!DISC_RE.test(txt)) { st.discSeen = 0; return; }
+    const why = disconnected();
+    if (!why) { st.discSeen = 0; return; }
     const now = Date.now();
     if (!st.discSeen) st.discSeen = now;             // 第一次看到斷線字樣
     if (now - st.discSeen < 1500) return;            // 持續 1.5 秒才確定（避免畫面一閃）
-    if (now - (st.lastReload || 0) < 25000) return;  // 每 25 秒最多重整一次（避免重整迴圈）
-    st.lastReload = now; st.discSeen = 0;
-    try { log('🔌 偵測到斷線（畫面出現「請按 F5／遊戲已關閉」）→ 自動重新整理網頁重連'); } catch (e) { /* 忽略 */ }
+    const ss = (k, v) => { try { if (v === undefined) return Number(sessionStorage.getItem(k) || 0); sessionStorage.setItem(k, String(v)); } catch (e) { /* 忽略 */ } return 0; };
+    const n = ss('ydHelper.reloadN');
+    const gap = Math.min(300000, 25000 * Math.pow(2, n));   // 25 秒、50 秒、100 秒…最多 5 分鐘（伺服器維修中也不會狂重整）
+    if (now - ss('ydHelper.reloadAt') < gap) return;
+    ss('ydHelper.reloadAt', now); ss('ydHelper.reloadN', n + 1);
+    if (cfg.on) ss('ydHelper.relog', now);                  // 輔助開著才自動重新登入、自動選角
+    st.discSeen = 0;
+    try { log('🔌 偵測到斷線（' + why + '）→ 自動重新整理網頁重連'); } catch (e) { /* 忽略 */ }
     try { notify('偵測到斷線，自動重整網頁重連'); } catch (e) { /* 忽略 */ }
     try { location.reload(); } catch (e) { try { location.href = location.href; } catch (x) { /* 忽略 */ } }
+  }
+
+  // ======================= 斷線重整後：自動登入、自動選角 =======================
+  // 登入：帳號密碼是 Chrome 記住的，網頁裡的程式拿不到密碼（Chrome 要有真的點擊才交出來），
+  //   所以這裡只回報「登入畫面在哪」，由桌面程式送真的點擊到密碼欄再按 Enter（密碼完全不經過輔助）。
+  // 選角：直接送「進入角色」（跟你點角色再按 ok 一樣），不點畫面，不會誤按到「刪除角色」。
+  function relogActive() { try { const t = Number(sessionStorage.getItem('ydHelper.relog') || 0); return t > 0 && Date.now() - t < 15 * 60000; } catch (e) { return false; } }
+  function loginBox() {
+    try {
+      const pw = [...document.querySelectorAll('input[type=password]')].find((i) => i.getBoundingClientRect().width > 0);
+      if (!pw) return null;
+      const r = pw.getBoundingClientRect(), cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
+      return { pw: [cx, cy], ok: [cx - 2, Math.round(cy + r.height * 11.2)] };
+    } catch (e) { return null; }
+  }
+  function relogStep() {
+    if (inGameNow()) {
+      const nm0 = selfName();
+      if (nm0 && Date.now() - (st.charSavedAt || 0) > 30000) { st.charSavedAt = Date.now(); try { localStorage.setItem('ydHelper.lastChar', nm0); } catch (e) { /* 忽略 */ } }
+      if (relogActive()) {
+        try { sessionStorage.removeItem('ydHelper.relog'); sessionStorage.setItem('ydHelper.reloadN', '0'); } catch (e) { /* 忽略 */ }
+        log('✅ 斷線後自動重新登入成功，回到遊戲');
+      }
+      return;
+    }
+    if (!relogActive() || !WL || !net) return;
+    if (loginBox()) { st.loginGoneAt = 0; return; }   // 還在登入畫面：等桌面程式幫忙按
+    const ws = net.ws;
+    if (!ws || ws.readyState !== 1 || net.inWorld) return;
+    if (!st.loginGoneAt) { st.loginGoneAt = Date.now(); return; }
+    if (Date.now() - st.loginGoneAt < 3000) return;    // 登入畫面剛消失：等選角畫面出來
+    let name = ''; try { name = localStorage.getItem('ydHelper.lastChar') || ''; } catch (e) { /* 忽略 */ }
+    if (!name) { if (!st.relogNoName) { st.relogNoName = true; log('⚠ 不知道要選哪個角色（還沒記到角色名字），請自己選一次'); } return; }
+    if (Date.now() - (st.charEnterAt || 0) < 8000 || (st.charEnterN || 0) >= 5) return;
+    st.charEnterAt = Date.now(); st.charEnterN = (st.charEnterN || 0) + 1;
+    log('🔑 自動選角色「' + name + '」進遊戲');
+    try { net.send({ t: 'char.enter', name }); } catch (e) { /* 忽略 */ }
   }
 
   // ======================= 每秒檢查 =======================
   let lastNeedLog = 0;
   function tick() {
     try { reconnectCheck(); } catch (e) { /* 忽略 */ }   // 斷線自動重整（即使還沒接上遊戲也要跑）
+    try { relogStep(); } catch (e) { /* 忽略 */ }        // 重整後自動登入、選角
     if (!WL) return;
     recordSpell();   // 有放到技能就記住它的中文名（永久）
     learnPoison();   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
@@ -2136,7 +2200,8 @@
     if (st.dead) return;
     // ★安全網：只要角色活著，HP／MP 低於設定就補血／喝水（不移動、不瞬移），
     //   不管輔助有沒有開、ATS 有沒有開 → 避免「停了輔助或關了 ATS 還被怪打」而死掉。
-    if (!st.busy) { try { dangerCheck(true); cureCheck(); } catch (e) { /* 忽略 */ } }   // 保命＋自動解毒（各模式、ATS 開不開都做）
+    if (!st.busy) { try { dangerCheck(true); } catch (e) { /* 忽略 */ } }
+    try { cureCheck(); } catch (e) { /* 忽略 */ }   // 保命＋自動解毒（各模式、ATS 開不開都做）
     if (!cfg.on) return;
     // 半自動：只喝水、整理背包；買賣等你自己打開商店
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
@@ -2467,7 +2532,7 @@
       inv.set(n, g);
     }
     const npcs = ents().filter((e) => e.obj && e.obj.kind === 'npc' && e.obj.npc === 'n').map((e) => nm(e.obj.name)).filter(Boolean);
-    return JSON.stringify({ on: cfg.on, mode: cfg.mode || 'full', hunting: st.hunting, busy: st.busy, lines, log: st.log.slice(0, 60), version: VERSION,
+    return JSON.stringify({ on: cfg.on, mode: cfg.mode || 'full', hunting: st.hunting, busy: st.busy, lines, relog: relogActive() ? loginBox() : null, log: st.log.slice(0, 60), version: VERSION,
       names: [...new Set(items().map((x) => base(x.n)).filter(Boolean).concat(st.shopNames))],
       shop: st.shopNames,
       // 價格判斷用：目前金幣（讀不到就是 null）、開過的商店價格、補給清單每列身上有幾個、是不是拿弓
