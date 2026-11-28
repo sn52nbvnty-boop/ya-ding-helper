@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.7.2';
+  const VERSION = '2.8.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -443,6 +443,182 @@
       if (cfg.on && !semi()) { log('▶ 建檔結束，回去繼續掛機'); try { onStart(); } catch (e) { /* 忽略 */ } }
     }
   }
+  // ======================= 村莊／傳送師資料（建檔）=======================
+  // ydHelper.villages = { 村名: { name, mapId, gx, gy（傳送師位置）, tele: 傳送師名, dests: [{ name, price, act }], at } }
+  // 傳送師第二頁（teleportURL）每一行在網頁裡是 <span data-action="teleport gludin-kent">肯特：220金幣</span>，
+  // 讀這個就知道每個傳送師可以去哪、多少錢、要送什麼指令（跟你用滑鼠點那一行一模一樣）。
+  const VIL_KEY = 'ydHelper.villages';
+  function villages() { try { return JSON.parse(localStorage.getItem(VIL_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function villagesSave(V) { try { localStorage.setItem(VIL_KEY, JSON.stringify(V)); } catch (e) { /* 忽略 */ } }
+  const vnorm = (s) => String(s || '').replace(/[【】\s]/g, '').replace(/(村|村莊)$/, '');
+  function villageByName(n) { const V = villages(), k = vnorm(n); return Object.values(V).find((v) => vnorm(v.name) === k) || null; }
+  // 畫面左下角的村莊名稱（遊戲有顯示，網頁讀得到）
+  function villageLabel() {
+    try {
+      for (const el of document.querySelectorAll('.m-csb__label')) { const t = (el.textContent || '').trim(); if (/^[^\s：:0-9]{1,8}(村|之島)$/.test(t)) return t; }
+    } catch (e) { /* 忽略 */ }
+    return '';
+  }
+  // 現在在哪個村莊（看左下角名稱；讀不到就找同一張地圖、80 格內最近的村莊）
+  function currentVillage() {
+    const lab = villageLabel(); if (lab) { const v = villageByName(lab); if (v) return v; }
+    const w = W(), me = selfEnt(); if (!w || !me) return null;
+    let best = null, bd = 81;
+    for (const v of Object.values(villages())) if (v.mapId === w.mapId) { const d = cheb(me, v); if (d < bd) { bd = d; best = v; } }
+    return best;
+  }
+  // 讀目前打開的傳送師第二頁
+  function readTeleDests() {
+    const out = [];
+    try {
+      for (const el of document.querySelectorAll('[data-action]')) {
+        const act = el.getAttribute('data-action') || '', txt = (el.textContent || '').trim();
+        if (!/^teleport/i.test(act) || !txt) continue;
+        const m = /^(.+?)\s*[：:]\s*(?:金幣\()?\s*(\d+)/.exec(txt);
+        out.push({ name: m ? m[1].trim() : txt, price: m ? Number(m[2]) : 0, act });
+      }
+    } catch (e) { /* 忽略 */ }
+    return out;
+  }
+  // 跟傳送師對話、打開第二頁，記下目的地
+  async function learnTeleporter(npc, vname) {
+    send({ t: 'npc.talk', id: npc.obj.id });
+    await waitMsg((m) => m.t === 'npc.html', 4000); await sleep(600);
+    send({ t: 'npc.action', id: npc.obj.id, action: 'teleportURL' });
+    await waitMsg((m) => m.t === 'npc.html', 4000); await sleep(900);
+    const dests = readTeleDests();
+    closeShopUi();
+    if (!dests.length) return null;
+    const V = villages(), w = W();
+    V[vnorm(vname)] = { name: vname, mapId: w.mapId, gx: npc.gx, gy: npc.gy, tele: nm(npc.obj.name), dests, at: Date.now() };
+    villagesSave(V);
+    return V[vnorm(vname)];
+  }
+  // 從某個村莊坐傳送師到別的村莊：找最便宜的轉乘路線（只走「teleport 村莊」這種，地監那種不算）
+  function villageRoute(fromName, toName) {
+    const V = villages(), from = vnorm(fromName), to = vnorm(toName);
+    if (from === to) return [];
+    const dist = new Map([[from, 0]]), prev = new Map(), todo = new Set([from]);
+    while (todo.size) {
+      let u = null; for (const x of todo) if (u === null || dist.get(x) < dist.get(u)) u = x;
+      todo.delete(u);
+      const v = V[u]; if (!v) continue;
+      for (const d of v.dests || []) {
+        if (!/^teleport /i.test(d.act)) continue;
+        const k = vnorm(d.name); if (!V[k]) continue;
+        const c = dist.get(u) + (d.price || 0) + 1;
+        if (!dist.has(k) || c < dist.get(k)) { dist.set(k, c); prev.set(k, { from: u, d }); todo.add(k); }
+      }
+    }
+    if (!prev.has(to)) return null;
+    const path = []; let c = to;
+    while (c !== from) { const x = prev.get(c); path.unshift({ from: x.from, to: c, act: x.d.act, price: x.d.price }); c = x.from; }
+    return path;
+  }
+  // 掛機點離哪個村莊最近（同一張地圖看直線距離；別張地圖看從那個村莊的地圖走記住的入口過去）
+  function bestVillageFor(sp) {
+    let best = null, bc = Infinity;
+    for (const v of Object.values(villages())) {
+      let c = Infinity;
+      if (v.mapId === sp.mapId) c = cheb(v, sp);
+      else {
+        const path = findPath(v.mapId, sp.mapId);
+        if (path && path.length) { const s0 = path[0]; c = (s0.gx !== undefined ? cheb(v, s0) : 30) + 60 * path.length; }
+      }
+      if (c < bc) { bc = c; best = v; }
+    }
+    return best ? { v: best, cost: bc } : null;
+  }
+  // 我現在這裡到掛機點大概多遠（算法同上）
+  function costFromHere(sp) {
+    const w = W(), me = selfEnt(); if (!w || !me) return Infinity;
+    if (w.mapId === sp.mapId) return cheb(me, sp);
+    const path = findPath(w.mapId, sp.mapId);
+    if (path && path.length) { const s0 = path[0]; return (s0.gx !== undefined ? cheb(me, s0) : 30) + 60 * path.length; }
+    return Infinity;
+  }
+  // ★回練功點前：如果坐傳送師到別的村莊比較近，就先坐過去（錢不夠就不坐）
+  async function villageHop(sp, label) {
+    if (!sp || sp.mapId === undefined) return false;
+    const cur = currentVillage(); if (!cur) return false;
+    const b = bestVillageFor(sp); if (!b || vnorm(b.v.name) === vnorm(cur.name)) return false;
+    const here = costFromHere(sp);
+    if (here !== Infinity && here <= b.cost + 120) return false;   // 從這裡走過去也差不多近，不花錢
+    const route = villageRoute(cur.name, b.v.name);
+    if (!route || !route.length) return false;
+    const fee = route.reduce((a, x) => a + (x.price || 0), 0);
+    if (goldNow() < fee + 50) { log('💸 想坐傳送師去「' + b.v.name + '」比較近，但錢不夠（要 ' + fee + ' 元）'); return false; }
+    log('🧙 去' + (label || '練功點') + '：先坐傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元），「' + b.v.name + '」離目的地最近');
+    for (const hop of route) {
+      const v = villages()[hop.from];
+      const npc = await findNpc(v.tele || '傳送師');
+      if (!npc) throw new Error('找不到「' + hop.from + '」的傳送師');
+      await walkNear(npc);
+      send({ t: 'npc.talk', id: npc.obj.id });
+      await waitMsg((m) => m.t === 'npc.html', 4000); await sleep(500);
+      send({ t: 'npc.action', id: npc.obj.id, action: 'teleportURL' });
+      await waitMsg((m) => m.t === 'npc.html', 4000); await sleep(600);
+      const tele = teleported(10000);
+      send({ t: 'npc.action', id: npc.obj.id, action: hop.act });
+      const ok = await tele; closeShopUi();
+      if (!ok) throw new Error('坐傳送師去「' + hop.to + '」沒成功');
+      await sleep(2500);
+    }
+    return true;
+  }
+  // 一鍵建檔（村莊）：用說話卷軸飛到每個村莊的傳送師、雜貨商、武器商，記下傳送目的地和商店賣什麼。
+  // 只看清單、不傳送、不買東西（建檔中買賣都停著）。
+  async function teleSurvey(only) {
+    if (st.busy) { log('⚠ 正在「' + st.busy + '」，等一下再建檔'); return false; }
+    st.busy = '建檔'; st.surveyStop = false;
+    let nv = 0, ns = 0;
+    try {
+      await stopHunt();
+      const groups = await petBook(); closeShopUi();
+      if (!groups) { log('❌ 建檔：背包沒有「說話卷軸」'); return false; }
+      log('📋 開始村莊建檔：每個村莊的傳送師（能去哪、多少錢）＋雜貨商、武器商（賣什麼）。想中斷按「停止」。');
+      for (const g of groups) {
+        const vname = String((g && (g.v || g.name)) || '').replace(/[【】]/g, '').trim();
+        for (const r of (g && g.rows) || []) {
+          if (st.surveyStop) { log('⏹ 建檔中斷（村莊 ' + nv + '、商店 ' + ns + '）'); return true; }
+          if (r.off) continue;
+          if (Array.isArray(only) && only.length && !only.includes(r.id)) continue;
+          const rn = bookRowName(r);
+          const kind = /傳送師/.test(rn) ? 'tele' : /雜貨|武器|藥水/.test(rn) ? 'shop' : '';
+          if (!kind) continue;
+          const tele = teleported(12000);
+          send({ t: 'teleport.go', id: r.id });
+          if (!(await tele)) { log('　⚠ 飛去「' + vname + ' ' + rn + '」沒反應，跳過'); continue; }
+          await sleep(2500); rememberNpcs();
+          const word = kind === 'tele' ? '傳送師' : (/雜貨/.test(rn) ? '雜貨' : /藥水/.test(rn) ? '藥水' : '武器');
+          const findIt = () => { const me = selfEnt(); return ents().filter((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && !e.dead && nm(e.obj.name).includes(word))
+            .sort((a, b) => cheb(a, me) - cheb(b, me))[0]; };
+          let npc = findIt();
+          for (let k = 0; !npc && k < 6; k++) { await sleep(1000); npc = findIt(); }   // 剛落地 NPC 還沒出現：多等幾秒
+          if (!npc) { log('　⚠ 「' + vname + '」附近看不到' + rn); continue; }
+          try { await walkNear(npc); } catch (e) { /* 走不到也試著對話 */ }
+          if (kind === 'tele') {
+            const v = await learnTeleporter(npc, vname);
+            if (v) { nv++; log('　🧙 ' + vname + '「' + v.tele + '」可以去：' + v.dests.map((d) => d.name + ' ' + d.price).join('、')); }
+            else log('　⚠ ' + vname + '傳送師的清單讀不到');
+          } else {
+            send({ t: 'npc.talk', id: npc.obj.id });
+            await waitMsg((m) => m.t === 'npc.html' || m.t === 'shop.sellList', 4000); await sleep(400);
+            send({ t: 'npc.action', id: npc.obj.id, action: 'buy' });
+            const sl = await waitMsg((m) => m.t === 'shop.sellList' && !m.skill, 4000);
+            closeShopUi();
+            if (sl) { ns++; log('　🛒 ' + vname + '「' + nm(npc.obj.name) + '」賣 ' + (sl.items || []).length + ' 樣' + ((sl.items || []).some((x) => /箭/.test(nm(x.name))) ? '（有箭）' : '')); }
+            else log('　⚠ ' + vname + '「' + nm(npc.obj.name) + '」打不開購買清單');
+          }
+          if (st.dead) { log('💀 建檔中角色死亡，中止'); return false; }
+        }
+      }
+      log('✅ 村莊建檔完成：傳送師 ' + nv + ' 個、商店 ' + ns + ' 家（已永久記住）');
+      return true;
+    } catch (e) { log('❌ 建檔失敗：' + e.message); return false; }
+    finally { st.busy = ''; st.surveyStop = false; closeShopUi(); }
+  }
+
   // 自動領寵：說話卷軸飛到寵物保管處 → 走到 NPC → 打開寵物倉庫 → 全部領回
   async function retrievePets(why) {
     if (st.busy) return false;
@@ -995,6 +1171,23 @@
       rememberNpcs();
       // 依這個村莊記得的商店挑商人：缺什麼就去找有賣的，賣完、買完就不再多跑
       const done = new Set(), tried = new Set();
+      // ★回村一定先去「雜貨店」和「武器店」各一次（藥水、卷軸在雜貨店；箭在武器店，少數雜貨店也有箭）
+      if (!here) {
+        for (const word of ['雜貨', '武器']) {
+          const me = selfEnt();
+          const cands = npcNamesHere(word, false).filter((n) => !done.has(n))
+            .map((n) => ({ n, d: npcDist(n) })).filter((x) => x.d <= 100).sort((a, b) => a.d - b.d);
+          if (!cands.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
+          const n0 = cands[0].n; done.add(n0);
+          log('🛒 回村必去：「' + n0 + '」');
+          const npc = await findNpc(n0);
+          if (!npc) { log('⚠ 找不到「' + n0 + '」'); continue; }
+          try { await walkNear(npc); for (const x of await trade(npc)) tried.add(x); }
+          catch (e2) { if (st.dead) throw e2; log('⚠ ' + e2.message); closeShopUi(); }
+          rememberNpcs();
+          void me;
+        }
+      }
       for (let i = 0; i < 8; i++) {
         const pick = nextMerchant(done, tried, { maxD: here ? 20 : 100, here });
         if (!pick) { if (!i) log('⚠ 這個村莊找不到可以買賣的商人（附近沒有名字有「商」的 NPC，也沒有記得的商店），只回村不買賣'); break; }
@@ -1033,7 +1226,10 @@
         return;
       }
       if (use) { const plan = await travel(st.spot, '掛機點「' + use.name + '」'); await arrived(st.spot, '掛機點「' + use.name + '」'); markSpot(use.key, { ok: plan.how, fail: '' }); }
-      else { await goTo(st.spot, '練功點'); await arrived(st.spot, '練功點'); }
+      else {
+        try { await villageHop(st.spot, '練功點'); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
+        await goTo(st.spot, '練功點'); await arrived(st.spot, '練功點');
+      }
       if (wasHunting) { startHunt(); log('✅ 補給完成，回到練功點繼續練功'); }
       else log('✅ 補給完成，回到練功點');
     } catch (e) {
@@ -1136,6 +1332,8 @@
     const path = home !== undefined ? findPath(home, sp.mapId) : null;
     if (path && path.length) return { ok: true, home: true, how: '回村後照記住的地圖連結走：' + routeText({ origin: { kind: 'home', mapId: home }, steps: path }) };
     if (canTp) return { ok: true, how: tpHow };
+    { const b = bestVillageFor(sp);
+      if (b && b.cost < Infinity) return { ok: true, home: true, how: '回村後坐傳送師到「' + b.v.name + '」，再走過去' }; }
     // 去不了：把真正的原因列出來（別再一律寫「沒有卷軸」誤導人）
     const blockers = [];
     blockers.push('沒有記到從村莊走過來的路線（自己從村莊走過去一次就會記住）');
@@ -1326,6 +1524,7 @@
       log('🏠 先回村，再去' + label);
       await goHome();
     }
+    try { if (await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
     log('🧭 去' + label + '：' + plan.how);
     await goTo(plan.noRoute ? Object.assign({}, sp, { trail: null }) : sp, label);
     return plan;
@@ -1729,10 +1928,13 @@
       st.talk.actions.push(m.action); st.talk.at = now;
       if (/^teleport/i.test(m.action) && m.action !== 'teleportURL') st.pendingTp = { kind: 'npc', at: now, step: talkStep() };
     } else if (m.t === 'teleport.go') {
-      st.pendingTp = { kind: 'npc', at: now, step: Object.assign(talkStep(), { go: m.id }) };
+      // 說話卷軸（傳送書）飛的：不是跟 NPC 傳送，別記成「某 NPC 可以傳到這裡」
+      if (st.bookAt && (!st.talk || st.talk.at < st.bookAt)) st.pendingTp = { kind: 'book', at: now };
+      else st.pendingTp = { kind: 'npc', at: now, step: Object.assign(talkStep(), { go: m.id }) };
     } else if (m.t === 'item.use') {
       const it = st.inv.get(m.id), n = it ? nm(it.name) : '';
       if (hit(n, words(cfg.cureItems))) watchCure();   // 用解毒道具 → 準備學「中毒圖示」
+      if (/說話卷軸/.test(n)) st.bookAt = now;
       if (/回家/.test(n)) st.pendingTp = { kind: 'home', at: now };
       else if (m.at) st.pendingTp = { kind: 'at', at: now, to: m.at };
       else if (/瞬間移動|傳送/.test(n)) st.pendingTp = { kind: 'tp', at: now };
@@ -2566,7 +2768,8 @@
         rows: SL().map((e) => { const p = entryPlan(e); return { id: e.id, label: entryLabel(e), ok: !!p.ok, how: p.how || '', why: p.why || '', inTime: inTime(e), fail: st.spotFail.get(e.id) || '', okAt: st.spotOk.get(e.id) || 0 }; }) },
       pos: (() => { const w = W(), me = selfEnt(); return w && me ? { mapId: w.mapId, gx: me.gx, gy: me.gy, name: (mapsMem()[String(w.mapId)] && mapLabel(mapsMem()[String(w.mapId)])) || ('地圖 ' + w.mapId) } : null; })() });
   }
-  window.__ydHelper = { version: VERSION, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
+  window.__ydVillage = { villages, currentVillage, villageRoute, bestVillageFor, villageHop, teleSurvey, readTeleDests };
+  window.__ydHelper = { version: VERSION, teleSurvey, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
   if (carry) log('🔄 輔助已更新到 ' + VERSION + '（沒有重新整理遊戲）');
   }
   boot();
