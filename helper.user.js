@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.12.0';
+  const VERSION = '2.12.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2483,12 +2483,12 @@
     if (disposed || !net || st.dead || !W() || !selfEnt()) return;
     const now = Date.now();
     const pd = st.potPend;
-    if (pd && now - pd.at >= 450) {
+    if (pd && now - pd.at >= 650) {   // 背包數字大約 0.3～0.5 秒才更新，等久一點再判斷
       st.potPend = null;
       const it = findItem(pd.name);
       const cnt = it ? (it.count || 0) : 0;
-      if (cnt < pd.count) st.potGap = Math.max(550, (st.potGap || 700) - 15);       // 有吃到 → 縮短一點
-      else { st.potGap = Math.min(1500, (st.potGap || 700) + 40); st.potNext = now; }   // 被擋 → 拉長、馬上再補
+      if (cnt < pd.count) st.potGap = Math.max(650, (st.potGap || 750) - 15);       // 有吃到 → 縮短一點
+      else { st.potGap = Math.min(1500, (st.potGap || 750) + 40); st.potNext = now; }   // 被擋 → 拉長、馬上再補
     }
     for (const r of dangerRows()) {
       if (/瞬間移動|傳送回家/.test(r.item)) continue;
@@ -2514,7 +2514,7 @@
       if (st.potPend || now < (st.potNext || 0)) return;
       try { net.send({ t: 'item.use', id: it.id }); } catch (e) { return; }
       st.potPend = { name: r.item, count: it.count || 0, at: now };
-      st.potNext = now + (st.potGap || 700); st.healSentAt = now;
+      st.potNext = now + (st.potGap || 750); st.healSentAt = now;
       if (now - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = now; log('⚠ ' + what + ' → 用「' + it.n + '」'); }
       return;
     }
