@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.4.8';
+  const VERSION = '2.4.9';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -472,9 +472,10 @@
   async function randomTp(by, itemName, skillId, why) {
     if (Date.now() - st.lastTpAt < 3000) return false;
     st.lastTpAt = Date.now();
-    if (by === 'skill' && skillId && mpEnough()) { cast(skillId); log('瞬移（技能）：' + why); }
+    // 有設技能就優先用技能（MP 夠）；沒設技能或 MP 不足 → 用道具。by 參數保留相容，實際以「有沒有設技能」為準。
+    if (skillId && mpEnough()) { cast(skillId); log('瞬移（技能）：' + why); }
     else {
-      if (by === 'skill' && skillId) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具瞬移');
+      if (skillId) log('MP 不足（<' + (cfg.skillMpPct || 0) + '%）→ 改用道具瞬移');
       // ★亂飛（沒經驗／沒怪／保命／逃跑）只用「一般」瞬間移動卷軸，絕不碰「受祝福（祝瞬）」——
       //   祝瞬一天才幾張、很珍貴，只留給「飛到指定座標」用。沒有一般的就不亂飛（不會偷用祝瞬）。
       const word = itemName || '瞬間移動卷軸';
