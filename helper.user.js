@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.6';
+  const VERSION = '2.11.7';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2392,13 +2392,21 @@
   }
   function cureCheck() {
     if (!cfg.cureOn || st.dead) return false;   // 走路、回村途中也解毒（喝藥水不會打斷移動）
-    if (!isPoisoned()) return false;
+    if (!isPoisoned()) { st.cureTries = 0; return false; }
     if (Date.now() - (st.cureAt || 0) < 4000) return false;
+    if ((st.curePauseUntil || 0) > Date.now()) return false;
+    // 實測（2026-11-29）：解毒成功後遊戲常常不會把「中毒」標記清掉 → 以前會一直放解毒術把 MP 放乾。
+    // 現在：解毒一次後就把標記清掉，真的又中毒遊戲會再標一次；連續 3 次都還在 → 停 2 分鐘。
+    if ((st.cureTries || 0) >= 3) {
+      st.cureTries = 0; st.curePauseUntil = Date.now() + 120000;
+      log('⚠ 連續解毒 3 次「中毒」都還在，先停 2 分鐘（避免把 MP 放乾）'); return false;
+    }
     st.cureAt = Date.now();
     const sk = curSkillId();
-    if (sk && mpEnough()) { cast(sk); log('💊 中毒 → 解毒術'); return true; }
-    for (const name of words(cfg.cureItems)) { const it = findItem(name); if (it) { useItem(it); log('💊 中毒 → 用「' + it.n + '」解毒' + (sk ? '（MP 不足改用道具）' : '')); return true; } }
-    if (sk) { cast(sk); log('💊 中毒 → 解毒術（沒有解毒道具）'); return true; }
+    const done = () => { st.cureTries = (st.cureTries || 0) + 1; const me = selfEnt(); if (me && me.obj) { try { delete me.obj.poison; } catch (x) { /* 忽略 */ } } return true; };
+    if (sk && mpEnough()) { cast(sk); log('💊 中毒 → 解毒術'); return done(); }
+    for (const name of words(cfg.cureItems)) { const it = findItem(name); if (it) { useItem(it); log('💊 中毒 → 用「' + it.n + '」解毒' + (sk ? '（MP 不足改用道具）' : '')); return done(); } }
+    if (sk) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，MP 不夠放解毒術，也沒有解毒藥水'); } return false; }
     if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，但沒有解毒術也沒有解毒藥水'); }
     return false;
   }
