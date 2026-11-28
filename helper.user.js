@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.4';
+  const VERSION = '2.10.5';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -1103,6 +1103,8 @@
     if (toSell) w.add('雜貨商');
     return [...w];
   }
+  // 補給只跟這幾種商人買賣（皮革、魔法娃娃、流浪、食材、煙火…都不去）；「商人」欄自己指定的也算
+  function okMerchant(n) { return /雜貨|武器|防具|藥水/.test(n) || words(cfg.merchants).some((p) => n.includes(p)); }
   function nextMerchant(done, tried, opts) {
     const pref = words(cfg.merchants);
     const rank = (n) => { const i = pref.findIndex((p) => n.includes(p)); return (i < 0 ? 99 : i) * 1000 + Math.min(999, npcDist(n)); };
@@ -1111,7 +1113,7 @@
     // 太遠的商人不去：亞丁大陸這種大地圖上有好幾個村莊，別跑去別的村莊找（就地補貨只找看得到的）
     const maxD = (opts && opts.maxD) || 0;
     const tooFar = (n) => { if (!maxD) return false; const d = npcDist(n); return d >= NPC_UNKNOWN ? !!(opts && opts.here) : d > maxD; };
-    const shops = shopsHere().filter((s) => !done.has(s.n) && !tooFar(s.n));
+    const shops = shopsHere().filter((s) => !done.has(s.n) && !tooFar(s.n) && okMerchant(s.n));
     // 1. 有賣缺的東西
     const sell1 = shops.map((s) => ({ s, k: want.filter((x) => sellsIt(s.sells, x.s.name)) })).filter((x) => x.k.length)
       .sort((a, b) => b.k.length - a.k.length || rank(a.s.n) - rank(b.s.n))[0];
@@ -1126,13 +1128,13 @@
     const left = want.filter((x) => !shopsHere().some((s) => !tooFar(s.n) && sellsIt(s.sells, x.s.name)));
     if (left.length || toSell) {
       const unknown = (n) => {
-        if (done.has(n) || tooFar(n)) return false;
+        if (done.has(n) || tooFar(n) || !okMerchant(n)) return false;
         const s = shopMem(W().mapId, n);
         return left.length ? !(s && s.sells) : !(s && s.buys !== undefined);
       };
       let cand = [];
       for (const p of pref) cand = cand.concat(npcNamesHere(p, false));
-      cand = cand.concat(npcNamesHere('商', true));
+      cand = cand.concat(npcNamesHere('商', true).filter(okMerchant));
       cand = [...new Set(cand)].filter(unknown).sort((a, b) => rank(a) - rank(b));
       // 這個村莊看不到、也沒記住任何商人 → 用說話卷軸傳送書能到的店家（findNpc 會自己飛過去）
       if (!cand.length && !(opts && opts.here) && findItem('說話卷軸')) cand = bookShopCands(left, toSell).filter((n) => !done.has(n));
@@ -1146,7 +1148,7 @@
     const out = new Set(shopsHere().filter((s) => (s.sells && s.sells.length) || s.buys).map((s) => s.n));
     for (const p of words(cfg.merchants)) out.add(p);
     for (const e of ents()) if (e.obj && e.obj.kind === 'npc' && e.obj.npc === 'n' && nm(e.obj.name).includes('商')) out.add(nm(e.obj.name));
-    return [...out];
+    return [...out].filter(okMerchant);   // 站在皮革、娃娃商人旁邊不算「在商人旁邊」
   }
   function merchantNear(r) {
     const me = selfEnt(); if (!me) return null;
@@ -1337,7 +1339,7 @@
         for (const word of ['雜貨', '武器']) {
           const me = selfEnt();
           const cands = npcNamesHere(word, false).filter((n) => !done.has(n))
-            .map((n) => ({ n, d: npcDist(n) })).filter((x) => x.d <= 100).sort((a, b) => a.d - b.d);
+            .map((n) => ({ n, d: npcDist(n) })).filter((x) => x.d <= 160).sort((a, b) => a.d - b.d);   // 大村莊（奇岩）的店離中心比較遠
           if (!cands.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
           const n0 = cands[0].n; done.add(n0);
           log('🛒 回村必去：「' + n0 + '」');
@@ -1350,7 +1352,7 @@
         }
       }
       for (let i = 0; i < 8; i++) {
-        const pick = nextMerchant(done, tried, { maxD: here ? 20 : 100, here });
+        const pick = nextMerchant(done, tried, { maxD: here ? 20 : 160, here });
         if (!pick) { if (!i) log('⚠ 這個村莊找不到可以買賣的商人（附近沒有名字有「商」的 NPC，也沒有記得的商店），只回村不買賣'); break; }
         done.add(pick.n);
         log('🛒 找「' + pick.n + '」：' + pick.why);
