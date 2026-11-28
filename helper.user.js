@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.11.5';
+  const VERSION = '2.11.6';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2243,7 +2243,9 @@
     const w = W(), from = w.mapId, t0 = Date.now();
     log('🚪 走進入口（' + s.gx + ',' + s.gy + '）');
     let fails = 0, onAt = 0;
-    while (Date.now() - t0 < 3 * 60000) {
+    const d0 = w.self ? cheb(w.self, s) : 0;
+    const limit = Math.max(3, Math.ceil(d0 / 60) + 3) * 60000;   // 遠的入口給比較久（大約每 60 格 1 分鐘）
+    while (Date.now() - t0 < limit) {
       if (w.mapId !== from) { await sleep(2500); return; }
       const me = w.self; if (!me) throw new Error('角色不見了');
       if (st.dead) throw new Error('角色死亡');
@@ -2256,12 +2258,24 @@
           }
         } else {
           let ok = false; try { ok = w.walkTo(s.gx, s.gy); } catch (x) { /* 忽略 */ }
+          // 太遠找不到路（遊戲找路有距離限制）→ 往入口方向先走一段（60／40／25／15 格），走到再繼續
+          if (!ok) {
+            const dist = cheb(me, s);
+            for (const step of [60, 40, 25, 15]) {
+              if (ok || dist <= step) continue;
+              const f = step / dist, bx = Math.round(me.gx + (s.gx - me.gx) * f), by = Math.round(me.gy + (s.gy - me.gy) * f);
+              for (const [dx, dy] of [[0, 0], [3, 0], [0, 3], [-3, 0], [0, -3], [6, 6], [-6, -6], [6, -6], [-6, 6]]) {
+                try { if (w.walkTo(bx + dx, by + dy)) { ok = true; break; } } catch (x) { /* 換下一格 */ }
+              }
+            }
+          }
+          if (ok) fails = 0;
           if (!ok && ++fails >= 5) throw new Error('找不到路走到入口（' + s.gx + ',' + s.gy + '）');
         }
       }
       await sleep(500);
     }
-    throw new Error('走進入口超過 3 分鐘');
+    throw new Error('走進入口超過 ' + Math.round(limit / 60000) + ' 分鐘');
   }
   async function npcTeleport(s) {
     const w = W();
