@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.10.1';
+  const VERSION = '2.10.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -729,7 +729,7 @@
           let npc = findIt();
           for (let k = 0; !npc && k < 6; k++) { await sleep(1000); npc = findIt(); }   // 剛落地 NPC 還沒出現：多等幾秒
           if (!npc) { log('　⚠ 「' + vname + '」附近看不到' + rn); continue; }
-          try { await walkNear(npc); } catch (e) { /* 走不到也試著對話 */ }
+          try { await walkNear(npc); } catch (e) { if (e.message === ABORT) throw e; /* 走不到也試著對話 */ }
           if (kind === 'tele') {
             const v = await learnTeleporter(npc, vname);
             if (v) { nv++; log('　🧙 ' + vname + '「' + v.tele + '」可以去：' + v.dests.map((d) => d.name + ' ' + d.price).join('、')); }
@@ -774,7 +774,7 @@
       if (!rows.length) {
         closeShopUi(); log('ℹ 寵物保管處裡沒有寄放的寵物（之後等身邊又出現寵物才會再自動領）');
         try { localStorage.setItem('ydHelper.hadPets', '0'); } catch (e) { /* 忽略 */ }
-        try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { /* 忽略 */ }
+        try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { if (e2.message === ABORT) throw e2; }
         return false;
       }
       const fee = Number(wl.fee) || 50, afford = Math.min(rows.length, Math.floor(goldNow() / fee));
@@ -905,7 +905,7 @@
           return;
         } catch (e) {
           lastErr = e;
-          if (st.dead) throw e;
+          if (st.dead || e.message === ABORT) throw e;
           log('⚠ 這條路走不通（' + e.message + '），試試別條');
         }
       }
@@ -1343,7 +1343,7 @@
           const npc = await findNpc(n0);
           if (!npc) { log('⚠ 找不到「' + n0 + '」'); continue; }
           try { await walkNear(npc); for (const x of await trade(npc)) tried.add(x); }
-          catch (e2) { if (st.dead) throw e2; log('⚠ ' + e2.message); closeShopUi(); }
+          catch (e2) { if (st.dead || e2.message === ABORT) throw e2; log('⚠ ' + e2.message); closeShopUi(); }
           rememberNpcs();
           void me;
         }
@@ -1359,7 +1359,7 @@
           await walkNear(npc);
           for (const n of await trade(npc)) tried.add(n);
         } catch (e2) {
-          if (st.dead) throw e2;
+          if (st.dead || e2.message === ABORT) throw e2;
           log('⚠ ' + e2.message + '，換下一個商人');
           closeShopUi();
         }
@@ -1387,12 +1387,13 @@
       }
       if (use) { const plan = await travel(st.spot, '掛機點「' + use.name + '」'); await arrived(st.spot, '掛機點「' + use.name + '」'); markSpot(use.key, { ok: plan.how, fail: '' }); }
       else {
-        try { if (!(await skillHop(st.spot, '練功點'))) await villageHop(st.spot, '練功點'); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
+        try { if (!(await skillHop(st.spot, '練功點'))) await villageHop(st.spot, '練功點'); } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
         await goTo(st.spot, '練功點'); await arrived(st.spot, '練功點');
       }
       if (wasHunting) { startHunt(); log('✅ 補給完成，回到練功點繼續練功'); }
       else log('✅ 補給完成，回到練功點');
     } catch (e) {
+      if (e.message === ABORT) { log('⏹ 補給中斷（你按了停止或換了模式）'); return; }
       st.supplyFailAt = Date.now();   // 失敗後 5 分鐘內不再自動回村（避免一直回村→失敗→回村）
       log('❌ 補給中斷：' + e.message + '（5 分鐘內不會再自動回村）');
       notify('補給中斷：' + e.message);
@@ -1684,7 +1685,7 @@
       log('🏠 先回村，再去' + label);
       await goHome();
     }
-    try { if (!(await skillHop(sp, label)) && await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
+    try { if (!(await skillHop(sp, label)) && await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
     log('🧭 去' + label + '：' + plan.how);
     await goTo(plan.noRoute ? Object.assign({}, sp, { trail: null }) : sp, label);
     return plan;
@@ -1858,6 +1859,7 @@
       if (cfg.autoAts !== false || opts && opts.hunt) { startHunt(); log('▶ 在' + label + '開始掛機'); }
       return true;
     } catch (err) {
+      if (err.message === ABORT) { log('⏹ 換點中斷（你按了停止或換了模式）'); return false; }
       st.spotFail.set(e.id, err.message);
       log('❌ 去' + label + '失敗：' + err.message);
       notify('去掛機點失敗：' + err.message);
