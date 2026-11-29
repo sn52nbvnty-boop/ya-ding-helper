@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.14.3';
+  const VERSION = '2.15.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -108,6 +108,12 @@
     ],
     autoAts: true,             // 按開始輔助時，自動開 ATS 自動練功
     reconnectOn: true,         // 斷線（畫面出現「遊戲已關閉／請按 F5」）自動重整網頁重連
+    // --- 自動登入（「自動登入」分頁）---
+    loginStart: false,         // 打開程式（遊戲網頁第一次載入）停在登入畫面也自動登入（不只斷線後）
+    loginChar: 'last',         // 選哪個角色：last 上一次玩的／slot1 左／slot2 中／slot3 右／name 指定名字
+    loginCharName: '',         // loginChar = name 時的角色名字
+    loginMode: 'full',         // 進遊戲後：full 全自動（預設）／semi 半自動／keep 照斷線前／off 不開
+    loginDelay: 5,             // 進遊戲後等幾秒再開始（等寵物、背包載入）
     // --- 撿地上的東西 ---
     lootOn: false,             // 輔助自己撿地上的東西
     lootRange: 4,              // 幾格內才去撿
@@ -294,6 +300,11 @@
       case 'self.invMax': if (m.max > 0) st.invMax = m.max; break;
       case 'info.maps': learnMapNames(m.maps); break;
       case 'info.map': if (m.map) learnMapNames([m.map]); break;
+      case 'char.list':   // 選角畫面的角色清單（照畫面順序：左、中、右）
+        st.charList = Array.isArray(m.chars) ? m.chars.map((c) => ({ name: nm(c.name), deleting: !!((c.classId || 0) & 32), level: c.level })) : [];
+        st.charListAt = Date.now();
+        try { localStorage.setItem('ydHelper.charList', JSON.stringify(st.charList.map((c) => c.name))); } catch (e) { /* 忽略 */ }
+        break;
       case 'world.enter': st.enterAt = Date.now(); st.loginPetChecked = false; st.inv.clear(); st.exp = -1; st.trail = null; st.silenceUntil = 0; break;
       case 'buff.icon': noteBuffIcon(m); break;
       case 'obj.attack': noteMobHit(m.id, m.targetId); if (m.targetId && m.targetId === selfId()) onHit(m.id); else if (m.targetId && isMyPet(m.targetId)) onPetHit(m.id); break;
@@ -3312,7 +3323,10 @@
       if (nm0 && Date.now() - (st.charSavedAt || 0) > 30000) { st.charSavedAt = Date.now(); try { localStorage.setItem('ydHelper.lastChar', nm0); } catch (e) { /* 忽略 */ } }
       if (relogActive()) {
         try { sessionStorage.removeItem('ydHelper.relog'); sessionStorage.setItem('ydHelper.reloadN', '0'); } catch (e) { /* 忽略 */ }
-        log('✅ 斷線後自動重新登入成功，回到遊戲');
+        log('✅ 自動登入成功，回到遊戲（角色「' + (nm0 || '?') + '」）');
+        notify('自動登入成功');
+        // 進遊戲後照「自動登入」分頁的設定開模式：等幾秒（寵物、背包載入）再開
+        st.loginApplyAt = Date.now() + Math.max(0, Number(cfg.loginDelay) || 0) * 1000;
       }
       return;
     }
@@ -3322,12 +3336,54 @@
     if (!ws || ws.readyState !== 1 || net.inWorld) return;
     if (!st.loginGoneAt) { st.loginGoneAt = Date.now(); return; }
     if (Date.now() - st.loginGoneAt < 3000) return;    // 登入畫面剛消失：等選角畫面出來
-    let name = ''; try { name = localStorage.getItem('ydHelper.lastChar') || ''; } catch (e) { /* 忽略 */ }
-    if (!name) { if (!st.relogNoName) { st.relogNoName = true; log('⚠ 不知道要選哪個角色（還沒記到角色名字），請自己選一次'); } return; }
+    // 指定左／中／右或名字：要等角色清單出來（最多等 15 秒，還沒有就改選上一次玩的）
+    if (cfg.loginChar && cfg.loginChar !== 'last' && !(st.charList && st.charList.length) && Date.now() - st.loginGoneAt < 15000) return;
+    const pick = loginPickChar();
+    if (!pick.name) { if (!st.relogNoName) { st.relogNoName = true; log('⚠ ' + (pick.why || '不知道要選哪個角色（還沒記到角色名字），請自己選一次')); } return; }
     if (Date.now() - (st.charEnterAt || 0) < 8000 || (st.charEnterN || 0) >= 5) return;
     st.charEnterAt = Date.now(); st.charEnterN = (st.charEnterN || 0) + 1;
-    log('🔑 自動選角色「' + name + '」進遊戲');
-    try { net.send({ t: 'char.enter', name }); } catch (e) { /* 忽略 */ }
+    log('🔑 自動選角色「' + pick.name + '」進遊戲' + (pick.why ? '（' + pick.why + '）' : ''));
+    try { net.send({ t: 'char.enter', name: pick.name }); } catch (e) { /* 忽略 */ }
+  }
+  // 自動登入要選哪個角色 → { name, why }
+  //   照設定：上一次玩的／左中右第幾個／指定名字。被標記「刪除中」的角色不選。
+  //   指定的找不到 → 改選上一次玩的 → 再不行就選清單第一個。
+  function loginPickChar() {
+    let last = ''; try { last = localStorage.getItem('ydHelper.lastChar') || ''; } catch (e) { /* 忽略 */ }
+    const list = (st.charList || []).filter((c) => c.name);
+    const okList = list.filter((c) => !c.deleting);
+    const has = (n) => !list.length || okList.some((c) => c.name === n);   // 沒拿到清單就相信名字
+    const want = cfg.loginChar || 'last';
+    const SLOT = { slot1: 0, slot2: 1, slot3: 2 }, POS = ['左邊', '中間', '右邊'];
+    if (want in SLOT) {
+      const c = list[SLOT[want]];
+      if (c && !c.deleting) return { name: c.name, why: POS[SLOT[want]] + '第 ' + (SLOT[want] + 1) + ' 個' };
+      const why = (c ? POS[SLOT[want]] + '的角色正在刪除中' : (list.length ? POS[SLOT[want]] + '沒有角色' : '沒拿到角色清單')) + '，改選';
+      if (last && has(last)) return { name: last, why: why + '上一次玩的' };
+      if (okList[0]) return { name: okList[0].name, why: why + '第一個' };
+      return { name: '', why: why.replace(/，改選$/, '') + '，也沒有別的角色可選' };
+    }
+    if (want === 'name') {
+      const n = String(cfg.loginCharName || '').trim();
+      if (n && has(n)) return { name: n, why: '指定的角色' };
+      const why = n ? '找不到指定的角色「' + n + '」，改選' : '沒填要選的角色名字，改選';
+      if (last && has(last)) return { name: last, why: why + '上一次玩的' };
+      if (okList[0]) return { name: okList[0].name, why: why + '第一個' };
+      return { name: '', why: why.replace(/，改選$/, '') };
+    }
+    if (last && has(last)) return { name: last, why: '上一次玩的' };
+    if (okList[0]) return { name: okList[0].name, why: last ? '上一次玩的「' + last + '」不在清單上，改選第一個' : '還沒記到上一次玩的，選第一個' };
+    return { name: '', why: '' };
+  }
+  // 自動登入進遊戲後，照設定開全自動／半自動／不開
+  function loginApply() {
+    if (!st.loginApplyAt || Date.now() < st.loginApplyAt || !inGameNow()) return;
+    st.loginApplyAt = 0;
+    const m = cfg.loginMode || 'full';
+    if (m === 'keep') { log('▶ 自動登入後：照斷線前的狀態（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); return; }
+    if (m === 'off') { if (cfg.on) setCfg({ on: false }); log('⏸ 自動登入後：不開輔助（照設定）'); return; }
+    log('▶ 自動登入後：開啟' + (m === 'semi' ? '半自動' : '全自動'));
+    setCfg({ on: true, mode: m === 'semi' ? 'semi' : 'full' });
   }
 
   // ======================= 每秒檢查 =======================
@@ -3335,6 +3391,7 @@
   function tick() {
     try { reconnectCheck(); } catch (e) { /* 忽略 */ }   // 斷線自動重整（即使還沒接上遊戲也要跑）
     try { relogStep(); } catch (e) { /* 忽略 */ }        // 重整後自動登入、選角
+    try { loginApply(); } catch (e) { /* 忽略 */ }       // 自動登入進遊戲後開模式
     if (!WL) return;
     recordSpell();   // 有放到技能就記住它的中文名（永久）
     learnPoison();   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
@@ -3656,6 +3713,13 @@
     if (cur) attach(cur);
   } catch (e) { /* 改用輪詢 */ }
   const poll = setInterval(() => { if (window.__wl) attach(window.__wl); if (document.body && !EMBED) buildUi(); if (WL && (panel || EMBED)) clearInterval(poll); }, 500);
+  // 打開程式（這個分頁第一次載入）停在登入畫面也自動登入：設定有勾才做；重整、熱更新不算第一次
+  try {
+    if (!sessionStorage.getItem('ydHelper.booted')) {
+      sessionStorage.setItem('ydHelper.booted', '1');
+      if (cfg.loginStart && !inGameNow()) { sessionStorage.setItem('ydHelper.relog', String(Date.now())); log('🔑 打開程式自動登入：等登入畫面出來'); }
+    }
+  } catch (e) { /* 忽略 */ }
   const tickTimer = setInterval(tick, 1000);
   const healTimer = setInterval(() => { try { healTick(); } catch (e) { /* 忽略 */ } }, 100);
   const sampleTimer = setInterval(sample, 250);
@@ -3734,6 +3798,8 @@
     }
     const npcs = ents().filter((e) => e.obj && e.obj.kind === 'npc' && e.obj.npc === 'n').map((e) => nm(e.obj.name)).filter(Boolean);
     return JSON.stringify({ on: cfg.on, mode: cfg.mode || 'full', hunting: st.hunting, busy: st.busy, lines, relog: relogActive() ? loginBox() : null, log: st.log.slice(0, 60), version: VERSION,
+      chars: (() => { try { return JSON.parse(localStorage.getItem('ydHelper.charList') || '[]'); } catch (e) { return []; } })(),
+      lastChar: (() => { try { return localStorage.getItem('ydHelper.lastChar') || ''; } catch (e) { return ''; } })(),
       names: [...new Set(items().map((x) => base(x.n)).filter(Boolean).concat(st.shopNames))],
       shop: st.shopNames,
       // 價格判斷用：目前金幣（讀不到就是 null）、開過的商店價格、補給清單每列身上有幾個、是不是拿弓
@@ -3757,7 +3823,7 @@
       pos: (() => { const w = W(), me = selfEnt(); return w && me ? { mapId: w.mapId, gx: me.gx, gy: me.gy, name: (mapsMem()[String(w.mapId)] && mapLabel(mapsMem()[String(w.mapId)])) || ('地圖 ' + w.mapId) } : null; })() });
   }
   window.__ydVillage = { villages, currentVillage, villageRoute, bestVillageFor, villageHop, teleSurvey, readTeleDests };
-  window.__ydHelper = { version: VERSION, petStuckCheck, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
+  window.__ydHelper = { version: VERSION, petStuckCheck, loginPickChar, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
   if (carry) log('🔄 輔助已更新到 ' + VERSION + '（沒有重新整理遊戲）');
   }
   boot();
