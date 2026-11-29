@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.15.1';
+  const VERSION = '2.16.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -114,6 +114,7 @@
     loginCharName: '',         // loginChar = name 時的角色名字
     loginMode: 'full',         // 進遊戲後：full 全自動（預設）／semi 半自動／off 停止／keep 上次自己選的模式
     loginDelay: 5,             // 進遊戲後等幾秒再開始（等寵物、背包載入）
+    loginWhere: 'auto',        // 登入後去哪：auto 照掛機地圖設定／home 先用回家卷軸回村補給再去練功點／here 原地直接練（強制全自動）
     // --- 撿地上的東西 ---
     lootOn: false,             // 輔助自己撿地上的東西
     lootRange: 4,              // 幾格內才去撿
@@ -1882,6 +1883,11 @@
   // 掛機點代號：「map:地圖編號」＝去過的地圖（自動記錄），其他＝自己存的掛機點名稱
   function spotByKey(key) {
     if (!key) return null;
+    if (key === 'map:last') {   // 上一次的練功地點：最後一次開著 ATS 練功的地圖（不算村莊）和當時的位置
+      const r = lastHuntMap();
+      if (!r) return null;
+      return { key, name: '上一次的練功地點（' + mapLabel(r) + '）', spot: Object.assign({ mapId: r.mapId }, r.hunt), ok: r.ok || '', fail: r.fail || '' };
+    }
     if (String(key).startsWith('map:')) {
       const r = mapsMem()[String(key).slice(4)];
       if (!r) return null;
@@ -1894,6 +1900,7 @@
   }
   function activeSpot() { return spotByKey(cfg.spotUse); }
   function markSpot(key, patch) {
+    if (key === 'map:last') { const L = lastHuntMap(); if (!L) return; key = 'map:' + L.mapId; }
     if (String(key).startsWith('map:')) {
       const M = mapsMem(), r = M[String(key).slice(4)];
       if (r) { Object.assign(r, patch); mapsSave(M); }
@@ -1946,12 +1953,17 @@
     if (st.hunting && !st.busy && (!r.huntAt || Date.now() - r.huntAt > 10000)) { r.hunt = pos; r.huntAt = Date.now(); changed = true; }
     if (changed) mapsSave(M);
   }
+  function lastHuntMap() {
+    let best = null;
+    for (const r of Object.values(mapsMem())) if (r && !r.removed && !r.village && r.hunt && r.huntAt && (!best || r.huntAt > best.huntAt)) best = r;
+    return best;
+  }
   function mapsList() {
     const M = mapsMem();
     return Object.values(M).filter((r) => !r.removed).sort((a, b) => (a.village ? 1 : 0) - (b.village ? 1 : 0) || (b.huntAt || b.at || 0) - (a.huntAt || a.at || 0)).map((r) => {
       const key = 'map:' + r.mapId, sp = spotByKey(key), p = sp ? spotPlan(sp.spot) : { ok: false, why: '沒有位置' };
       const pos = r.hunt || r.entry || {};
-      return { key, mapId: r.mapId, name: mapLabel(r) + (r.from ? '（共享）' : ''), village: !!r.village, hunted: !!r.hunt, gx: pos.gx, gy: pos.gy,
+      return { key, mapId: r.mapId, name: mapLabel(r) + (r.from ? '（共享）' : ''), village: !!r.village, hunted: !!r.hunt, huntAt: r.huntAt || 0, gx: pos.gx, gy: pos.gy,
         ok: p.ok, how: p.how || '', why: p.why || '', tried: r.ok || '', fail: r.fail || '' };
     });
   }
@@ -3194,6 +3206,26 @@
     if (semi()) { log('✋ 半自動：你自己開關 ATS。只「不自動回村」「不自動走回掛機」，其他功能（保命、寵物、黑名單、撿東西、沒經驗／沒怪瞬移…）照你各自的勾選運作'); return; }
     // 掛機地圖排程：照優先順序找第一個現在可以去的；已經在那裡就直接開始
     st.curSpot = null; st.hereSpot = null; st.entryCenter = null; st.rotIdleAt = Date.now();
+    // 自動登入後「去哪裡」：here 原地直接練／home 先用回家卷軸回村補給再回練功點（只管這一次）
+    const lw = st.loginWhere; st.loginWhere = '';
+    if (lw === 'here') {
+      setTimeout(() => {
+        if (!cfg.on || st.busy || st.dead || semi()) return;
+        if (W() && W().inVillage) { log('ℹ 自動登入後在村莊裡，不能原地練 → 照掛機地圖設定走'); st.loginWhere = ''; onStart(); return; }
+        const sp = spotHere();
+        if (sp && sp.gx !== undefined) { st.hereSpot = sp; st.entryCenter = { mapId: sp.mapId, gx: sp.gx, gy: sp.gy }; }
+        if (!st.hunting) startHunt();
+        log('▶ 自動登入後：原地直接練（全自動）');
+      }, 1500);
+      return;
+    }
+    if (lw === 'home') {
+      setTimeout(() => {
+        if (!cfg.on || st.busy || st.dead || semi()) return;
+        supplyTrip('自動登入後：先用回家卷軸回村補給，再去練功點', { resume: true });
+      }, 1500);
+      return;
+    }
     if (SL().length) {
       setTimeout(() => {
         if (!cfg.on || st.busy || st.dead || semi()) return;
@@ -3379,7 +3411,16 @@
   function loginApply() {
     if (!st.loginApplyAt || Date.now() < st.loginApplyAt || !inGameNow()) return;
     st.loginApplyAt = 0;
-    const m = cfg.loginMode || 'full';
+    let m = cfg.loginMode || 'full';
+    const where = cfg.loginWhere || 'auto';
+    if (where === 'here' && m !== 'full') { m = 'full'; log('▶ 自動登入後選了「原地直接練」→ 強制全自動'); }
+    if (where !== 'auto') {
+      const willFull = m === 'full' || (m === 'keep' && cfg.on && !semi());
+      if (willFull) {
+        st.loginWhere = where;
+        if (cfg.on && !semi()) { log(where === 'here' ? '▶ 自動登入後：原地直接練' : '▶ 自動登入後：先回村補給'); onStart(); return; }   // 已經是全自動：直接照這個開始
+      }
+    }
     if (m === 'keep') { log('▶ 自動登入後：照上次自己選的模式（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); return; }
     if (m === 'off') { if (cfg.on) setCfg({ on: false }); log('⏸ 自動登入後：停止（照設定，只登入不開輔助）'); return; }
     log('▶ 自動登入後：開啟' + (m === 'semi' ? '半自動' : '全自動'));
@@ -3426,6 +3467,7 @@
     try { convCheck(); } catch (e) { /* 忽略 */ }   // HP 夠、MP 不夠 → 魂體轉換／心靈轉換
     try { polyCheck(); } catch (e) { /* 忽略 */ }   // 被亂變身 → 變回指定樣子；武器被拆 → 裝回去
     if (!cfg.on) return;
+    if (st.loginApplyAt) return;                      // 自動登入後等那幾秒：先不動（保命照常），時間到照「自動登入」設定開始
     // 半自動：只喝水、整理背包；買賣等你自己打開商店
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
     // 其他功能（寵物照顧、保命、黑名單、撿東西、沒經驗／沒怪瞬移…）全部照各自的開關運作。
