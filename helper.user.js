@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.16.0';
+  const VERSION = '2.17.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -303,7 +303,7 @@
       case 'info.map': if (m.map) learnMapNames([m.map]); break;
       case 'char.list':   // 選角畫面的角色清單（照畫面順序：左、中、右）
         st.charList = Array.isArray(m.chars) ? m.chars.map((c) => ({ name: nm(c.name), deleting: !!((c.classId || 0) & 32), level: c.level })) : [];
-        st.charListAt = Date.now();
+        st.charListAt = Date.now(); st.charEnterN = 0;   // 新的選角畫面：重新計算試了幾次
         try { localStorage.setItem('ydHelper.charList', JSON.stringify(st.charList.map((c) => c.name))); } catch (e) { /* 忽略 */ }
         break;
       case 'world.enter': st.enterAt = Date.now(); st.loginPetChecked = false; st.inv.clear(); st.exp = -1; st.trail = null; st.silenceUntil = 0; break;
@@ -341,10 +341,18 @@
 
   // ======================= 背包工具 =======================
   function items() { return [...st.inv.values()].map((it) => Object.assign({ n: nm(it.name) }, it)); }
-  function countOf(word) { return items().filter((it) => it.n.includes(word)).reduce((a, it) => a + (it.count || 1), 0); }
+  // 名字比對分等級：3 完全一樣 > 2 開頭一樣（治癒藥水(刻印)）> 1 只是有包含（強力治癒藥水）> 0 不符合
+  //   2.16.1 修：以前只看「有包含」，設定「治癒藥水」會先喝到「強力治癒藥水」（貴、數量少），
+  //   喝藥判斷也會看錯瓶 → 以為被伺服器擋 → 喝藥間隔一直拉長。
+  function nameRank(n, word) { return !word || !n ? 0 : n === word ? 3 : n.startsWith(word) ? 2 : n.includes(word) ? 1 : 0; }
+  function bestMatches(list, word) {
+    let top = 0; for (const it of list) top = Math.max(top, nameRank(it.n, word));
+    return top ? list.filter((it) => nameRank(it.n, word) >= Math.min(top, 2)) : [];   // 有完全/開頭一樣的就不碰「只是包含」的
+  }
+  function countOf(word) { return bestMatches(items(), word).reduce((a, it) => a + (it.count || 1), 0); }
   function findItem(word, prefer) {
-    const list = items().filter((it) => word && it.n.includes(word) && !it.equipped);
-    if (prefer) list.sort((a, b) => prefer(b) - prefer(a));
+    const list = bestMatches(items().filter((it) => !it.equipped), word);
+    list.sort((a, b) => (prefer ? prefer(b) - prefer(a) : 0) || nameRank(b.n, word) - nameRank(a.n, word));
     return list[0] || null;
   }
   function usingBow() { return items().some((it) => it.equipped && it.n.includes('弓') && !it.n.includes('箭')); }
@@ -395,10 +403,10 @@
   function isMyPet(id) { const e = W() && W().ents && W().ents.get(id); return !!(e && e.obj && e.obj.pet && e.obj.master && selfName() && nm(e.obj.master) === selfName()); }
   function myPets() { const n = selfName(); return n ? ents().filter((e) => e.obj && e.obj.pet && e.obj.master && nm(e.obj.master) === n) : []; }
   function petHpOf(e) { const v = st.petHp instanceof Map ? st.petHp.get(e.obj.id) : undefined; return v === undefined ? 100 : v; }
-  function castOnPet(skillId, e) {
+  function castOnPet(skillId, e, urgent) {
     const w = W(); let at = null;
     try { at = w.map.toWorld(e.gx, e.gy); } catch (x) { /* 用格子也送送看 */ }
-    send(Object.assign({ t: 'skill.cast', skillId: Number(skillId), targetId: e.obj.id }, at ? { x: at.x, y: at.y } : {}));
+    (urgent ? sendNow : send)(Object.assign({ t: 'skill.cast', skillId: Number(skillId), targetId: e.obj.id }, at ? { x: at.x, y: at.y } : {}));
   }
   // 每秒：補血、加速、死掉復活（只送技能/道具，不會移動）
   function petCare() {
@@ -414,7 +422,7 @@
       const e = fresh[0]; st.petAggro.add(e.obj.id);
       send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' });
       log('🐾 寵物「' + nm(e.obj.name) + '」改成攻擊姿態');
-      return;
+      // 2.16.1：不 return —— 以前改姿態那幾秒寵物受傷也不補血
     }
     // 寵物死掉記一筆（死前最後的血量），之後才查得出是怎麼死的
     if (!st.petDeadSeen) st.petDeadSeen = new Set();
@@ -425,9 +433,10 @@
     if (st.busy) return;
     if (cfg.petHealOn && cfg.petHealSkill && now - (st.petHealAt || 0) > 3000) {
       const hurt = pets.find((e) => !e.dead && petHpOf(e) < cfg.petHealPct);
-      if (hurt && silenced()) { st.petHealAt = now; if (now - (st.petHealLog || 0) > 60000) { st.petHealLog = now; log('⚠ 寵物血 ' + petHpOf(hurt) + '%，但中了沉默不能補血'); } }
+      if (hurt && st.maxMp && st.mp < (st.healSkillCost || 5)) { st.petHealAt = now; if (now - (st.petHealLog || 0) > 60000) { st.petHealLog = now; log('⚠ 寵物血 ' + petHpOf(hurt) + '%，但 MP 只剩 ' + st.mp + '，等 MP 回來再補'); } }   // MP 不夠不要一直空放（會塞住動作佇列）
+      else if (hurt && silenced()) { st.petHealAt = now; if (now - (st.petHealLog || 0) > 60000) { st.petHealLog = now; log('⚠ 寵物血 ' + petHpOf(hurt) + '%，但中了沉默不能補血'); } }
       else if (hurt) {
-        st.petHealAt = now; castOnPet(cfg.petHealSkill, hurt);
+        st.petHealAt = now; castOnPet(cfg.petHealSkill, hurt, true);   // 補血直接送（3 秒最多一次），不排在撿東西後面
         const lowMp = st.maxMp && st.mp * 100 / st.maxMp < 10;
         if (now - (st.petHealLog || 0) > (lowMp ? 60000 : 10000)) { st.petHealLog = now; log('🐾 寵物血 ' + petHpOf(hurt) + '% → 補血' + (lowMp ? '（MP 只剩 ' + st.mp + '，可能補不出來）' : '')); }
         return;
@@ -1060,6 +1069,7 @@
     if (!inline) st.busy = '領寵';
     const wasHunting = !inline && st.hunting;
     const back = inline ? null : spotHere();
+    let done = false, aborted = false;   // done＝已經處理好回練功點；沒處理好（失敗）最後要自己走回去
     try {
       if (!inline) await stopHunt();
       log('🐾 ' + (why || '領寵') + '：去寵物保管處');
@@ -1076,6 +1086,7 @@
       if (!rows.length) {
         closeShopUi(); log('ℹ 寵物保管處裡沒有寄放的寵物（之後等身邊又出現寵物才會再自動領）');
         try { localStorage.setItem('ydHelper.hadPets', '0'); } catch (e) { /* 忽略 */ }
+        done = true;
         if (!inline) { try { const ce = curEntry(); if (ce) await travelEntry(ce); else if (back && back.gx !== undefined) { await travel(back, '練功點'); } } catch (e2) { if (e2.message === ABORT) throw e2; } }
         return false;
       }
@@ -1088,6 +1099,7 @@
       for (const e of myPets()) { send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' }); if (st.petAggro) st.petAggro.add(e.obj.id); await sleep(600); }
       log('🐾 領寵完成：領了 ' + afford + ' 隻，已改成攻擊姿態');
       await keeperReturn();
+      done = true;
       if (inline) return true;
       // 回練功點
       try {
@@ -1096,8 +1108,13 @@
         else if (back && back.gx !== undefined && W() && (W().mapId !== back.mapId || cheb(selfEnt(), back) > 5)) { await travel(back, '練功點'); await arrived(back, '練功點'); }
       } catch (e2) { log('⚠ 領完寵回練功點失敗：' + e2.message); }
       return true;
-    } catch (e) { if (inline && e.message === ABORT) throw e; log('❌ 領寵失敗：' + e.message); notify('領寵失敗：' + e.message); return false; }
-    finally { if (!inline) { st.busy = ''; if (wasHunting && cfg.on && !st.dead) startHunt(); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); } }
+    } catch (e) { if (e.message === ABORT) aborted = true; if (inline && e.message === ABORT) throw e; log('❌ 領寵失敗：' + e.message); notify('領寵失敗：' + e.message); return false; }
+    finally {
+      // 2.16.1：領寵失敗（找不到保管處、沒清單、錢不夠、出錯）也要走回練功點，不然會停在村莊開 ATS 卡死
+      if (!inline && !done && !aborted && cfg.on && !st.dead && !disposed && back && back.gx !== undefined && W() && (W().mapId !== back.mapId || cheb(selfEnt(), back) > 10)) {
+        try { log('🐾 領寵沒成功，走回練功點'); const ce = curEntry(); if (ce) await travelEntry(ce); else await travel(back, '練功點'); } catch (e3) { log('⚠ 領寵沒成功，回練功點也失敗：' + e3.message); }
+      }
+      if (!inline) { st.busy = ''; if (wasHunting && cfg.on && !st.dead) startHunt(); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); } }
   }
 
   // ======================= 動作 =======================
@@ -1108,7 +1125,7 @@
   function sendNow(m) {
     if (!net || disposed) return false;
     try { net.send(m); } catch (e) { return false; }
-    lastSendAt = Date.now(); sentAt.push(lastSendAt);
+    // 2.16.1 修：不算進「每分鐘最多幾個動作」（以前回魔放得勤，把上限用光，排隊的逃跑瞬移、開關練功反而卡住）
     return true;
   }
   function cast(id, extra) { send(Object.assign({ t: 'skill.cast', skillId: Number(id) }, extra || {})); }
@@ -1128,7 +1145,8 @@
     // ★亂飛只用「一般」瞬間移動卷軸，絕不碰珍貴的「受祝福（祝瞬）」——祝瞬只留給「飛到指定座標」。
     const word = itemName || '瞬間移動卷軸';
     // 一般瞬移（沒經驗／沒怪／定時／躲人…）照「瞬移方式」的勾選；危險判斷、黑名單指定的道具不受影響。
-    const generic = Number(skillId) === Number(cfg.tpSkill) && (itemName || '') === (cfg.tpItem || '');
+    // 保命、黑名單、被打逃跑（urgent）不受「瞬移方式」勾選限制
+    const generic = !urgent && Number(skillId) === Number(cfg.tpSkill) && (itemName || '') === (cfg.tpItem || '');
     const okSkill = !generic || cfg.tpUseSkill !== false, okItem = !generic || cfg.tpUseItem !== false;
     if (generic && !okSkill && !okItem) {
       if (Date.now() - (st.noTpWayAt || 0) > 60000) { st.noTpWayAt = Date.now(); log('⚠ 瞬移方式的「技能」「道具」都沒勾 → 不瞬移（' + why + '）'); }
@@ -1314,9 +1332,11 @@
   function npcPosKey(map, name) { return 'ydHelper.npc.' + map + '.' + name; }
   function rememberNpcs() {
     const w = W(); if (!w) return;
-    for (const e of ents()) if (e.obj && e.obj.kind === 'npc' && (e.obj.npc === 'n' || e.obj.npc === undefined)) {
+    // 只記真正的 NPC：別人的寵物、召喚怪不記（以前會記一堆「狼」「杜賓狗」，存檔越來越大）；位置沒變不重寫
+    for (const e of ents()) if (e.obj && e.obj.kind === 'npc' && !e.obj.master && !e.obj.pet && (e.obj.npc === 'n' || e.obj.npc === undefined)) {
       const n = nm(e.obj.name); if (!n) continue;
-      try { localStorage.setItem(npcPosKey(w.mapId, n), JSON.stringify({ gx: e.gx, gy: e.gy })); } catch (x) { /* 忽略 */ }
+      const k = npcPosKey(w.mapId, n), v = JSON.stringify({ gx: e.gx, gy: e.gy });
+      try { if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); } catch (x) { /* 忽略 */ }
     }
   }
   // 已知 NPC 位置（地圖編號 → 名稱 → 格子座標）。遊戲不提供 NPC 清單，所以：內建 + 角色看過一次就記住。
@@ -1560,6 +1580,7 @@
     const sellW = words(cfg.sellNames), keepW = words(cfg.keepNames).concat(cfg.supplies.map((s) => s.name).filter(Boolean));
     const mem = shopMem(W().mapId, label);
     if ((sellW.length || (cfg.sellList || []).length) && sellables().length && !(mem && mem.buys === false)) {
+      st.sellAskedAt = Date.now();   // 真的有問商人收不收（補給失敗時才分得出「商人不收」還是「根本沒問到」）
       send({ t: 'npc.action', id, action: 'sell' });
       const bl = await waitMsg((m) => m.t === 'shop.buyList', 4000);
       if (!bl && talked) shopSave(label, { buys: false });
@@ -1648,7 +1669,7 @@
     if (st.busy) return;
     st.busy = '回村補給';
     const sell0 = new Set(sellables().map((x) => base(x.n)));   // 這趟開始時要賣的東西
-    const ep0 = st.epoch || 0;
+    const ep0 = st.epoch || 0, tripAt = Date.now();
     const wasHunting = st.hunting || (opts && opts.resume);
     const here = opts && opts.here;   // 人已經在商人旁邊：就地買賣，不回村也不回練功點
     log((here ? '🛒 就地補貨：' : '🏠 回村補給：') + why);
@@ -1658,7 +1679,7 @@
     const use = !here && !useList && !(opts && opts.spot) && inTown ? activeSpot() : null;
     // 掛機地圖排程：補完要去哪一列（指定的／每次回城就換下一個／原本那一列）
     let target = !here && useList ? (opts && opts.target) || null : null;
-    if (!here && useList && !target) {
+    if (!here && useList && !target && !st.stayHere) {
       const cur = curEntry();
       if (ROT().afterHome) { target = nextEntry(cur); if (target && cur && target.id !== cur.id) log('🔁 每次回城後切換掛機點 → 補完去「' + entryLabel(target) + '」'); }
       else if (cur && entryOk(cur)) target = cur;
@@ -1672,7 +1693,7 @@
         else if (use) st.spot = use.spot;
         else await rememberSpot();
         await stopHunt();
-        if (!(opts && opts.alreadyHome)) await goHome();
+        if (!(opts && opts.alreadyHome) && !(W() && W().inVillage)) await goHome();   // 人已經在村莊就不用回家卷軸（以前會浪費一張）
         // 剛傳送到村莊，畫面上的 NPC 還沒載入完：最多等 6 秒，等看到 NPC 再找商人（不然會以為這裡沒商人）
         for (let k = 0; k < 12; k++) { const me = selfEnt(); if (me && ents().some((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && cheb(e, me) <= 40)) break; await sleep(500); }
         const v0 = currentVillage(), me0 = selfEnt();
@@ -1749,7 +1770,7 @@
       if (target) {
         st.curSpot = target.id;
         await travelEntry(target);
-        st.spotFail.delete(target.id); st.spotOk.set(target.id, Date.now());
+        st.spotFail.delete(target.id); st.spotOk.set(target.id, Date.now()); if (st.spotRetryN instanceof Map) st.spotRetryN.delete(target.id);
         st.spotSince = Date.now(); st.spotTpAt = Date.now();
         if (target.tpArrive) { await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '到達後瞬移'); }
         startHunt(); log('✅ 補給完成，到掛機點「' + entryLabel(target) + '」開始練功');
@@ -1763,7 +1784,7 @@
       if (wasHunting) { startHunt(); log('✅ 補給完成，回到練功點繼續練功'); }
       else log('✅ 補給完成，回到練功點');
     } catch (e) {
-      if (e.message === ABORT) { log('⏹ 補給中斷（你按了停止或換了模式）'); return; }
+      if (e.message === ABORT || (st.epoch || 0) !== ep0) { log('⏹ 補給中斷（你按了停止或換了模式）'); return; }   // 按停止不算失敗
       st.supplyFailAt = Date.now();   // 失敗後 5 分鐘內不再自動回村（避免一直回村→失敗→回村）
       log('❌ 補給中斷：' + e.message + '（5 分鐘內不會再自動回村）');
       notify('補給中斷：' + e.message);
@@ -1775,7 +1796,7 @@
       st.lastExpAt = Date.now(); st.lastMobAt = Date.now();
       // ★問過商人還是賣不掉的（商人不收）：30 分鐘內不再為了賣它去找商人，免得一直反覆找
       const left = sellables().map((x) => base(x.n)).filter((n) => sell0.has(n));
-      if (left.length && (st.epoch || 0) === ep0) {   // 被停止中斷的不算
+      if (left.length && (st.epoch || 0) === ep0 && (st.sellAskedAt || 0) > tripAt) {   // 被停止中斷的、根本沒問到商人的（回村失敗）都不算
         if (!st.noSell) st.noSell = new Map();
         for (const n of left) st.noSell.set(n, Date.now() + 30 * 60000);
         log('ℹ 這裡的商人不收：' + [...new Set(left)].join('、') + '（30 分鐘內不會再為了賣它們到處找商人）');
@@ -1958,7 +1979,16 @@
     for (const r of Object.values(mapsMem())) if (r && !r.removed && !r.village && r.hunt && r.huntAt && (!best || r.huntAt > best.huntAt)) best = r;
     return best;
   }
+  // 主程式每秒都來要狀態：地圖清單（每張都要算路線）5 秒算一次就好
+  var mapsListCache = null, mapsListAt = 0, mapsListSig = '';   // var：就算更早被叫到也不會出錯
   function mapsList() {
+    // 地圖資料、名稱、連結有變（改名、新增、刪除、新路線）就馬上重算
+    let sig = ''; try { sig = (localStorage.getItem(MAPS_KEY) || '') + '' + (localStorage.getItem(MAPNAME_KEY) || '') + '' + (localStorage.getItem(LINK_KEY) || '').length; } catch (e) { /* 忽略 */ }
+    if (mapsListCache && Date.now() - mapsListAt < 5000 && sig === mapsListSig) return mapsListCache;
+    mapsListAt = Date.now(); mapsListSig = sig;
+    return (mapsListCache = mapsList0());
+  }
+  function mapsList0() {
     const M = mapsMem();
     return Object.values(M).filter((r) => !r.removed).sort((a, b) => (a.village ? 1 : 0) - (b.village ? 1 : 0) || (b.huntAt || b.at || 0) - (a.huntAt || a.at || 0)).map((r) => {
       const key = 'map:' + r.mapId, sp = spotByKey(key), p = sp ? spotPlan(sp.spot) : { ok: false, why: '沒有位置' };
@@ -1969,7 +1999,7 @@
   }
   function removeMap(id) {
     const M = mapsMem(), r = M[String(id)]; if (!r) return;
-    r.removed = true; mapsSave(M);
+    r.removed = true; mapsSave(M); mapsListAt = 0;
     if (cfg.spotUse === 'map:' + id) cfg.spotUse = '';
     log('✖ 掛機點「' + mapLabel(r) + '」刪掉了（之後走到這張圖也不會自動加回；要加回請站在那裡按「把現在位置加成掛機點」）');
   }
@@ -2113,6 +2143,7 @@
       if (opts && opts.hunt && cfg.on) { startHunt(); log('▶ 在' + label + '開始掛機'); }
       return true;
     } catch (e) {
+      if (e.message === ABORT) { log('⏹ 去' + label + '中斷（你按了停止或換了模式）'); return false; }   // 按停止不算「去不了」
       markSpot(name, { fail: e.message });
       log('❌ 去' + label + '失敗：' + e.message);
       notify('去掛機點失敗：' + e.message);
@@ -2243,16 +2274,17 @@
     log('🗺 ' + why + ' → ' + label);
     if (((opts && opts.supply) || e.homeFirst) && !(opts && opts.noSupply)) { await supplyTrip(why + '，先回村補給', { target: e, resume: true, pets: !!(opts && opts.pets) }); return true; }
     st.busy = '去掛機點';
+    const ep0 = st.epoch || 0;
     try {
       await stopHunt();
       await travelEntry(e);
-      st.spotFail.delete(e.id); st.spotOk.set(e.id, Date.now());
+      st.spotFail.delete(e.id); st.spotOk.set(e.id, Date.now()); if (st.spotRetryN instanceof Map) st.spotRetryN.delete(e.id);
       log('✅ 到了' + label);
-      if (e.tpArrive) { st.busy = ''; await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '到達後瞬移'); }
+      if (e.tpArrive) await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '到達後瞬移');   // 瞬移時還算「忙」（以前先清掉，這 5 秒內可能又開始回村補給，兩個流程打架）
       if (cfg.autoAts !== false || opts && opts.hunt) { startHunt(); log('▶ 在' + label + '開始掛機'); }
       return true;
     } catch (err) {
-      if (err.message === ABORT) { log('⏹ 換點中斷（你按了停止或換了模式）'); return false; }
+      if (err.message === ABORT || (st.epoch || 0) !== ep0) { log('⏹ 換點中斷（你按了停止或換了模式）'); return false; }
       st.spotFail.set(e.id, err.message);
       log('❌ 去' + label + '失敗：' + err.message);
       notify('去掛機點失敗：' + err.message);
@@ -2274,6 +2306,7 @@
       return true;
     };
     if (!cur) {
+      if (st.stayHere) return false;   // 自動登入後選「原地直接練」：不要被排程拉走
       // 還沒在任何一列（例如時段都還沒到）：有能去的就過去（每分鐘看一次）
       if (now - (st.rotIdleAt || 0) < 60000) return false;
       st.rotIdleAt = now;
@@ -2375,19 +2408,24 @@
     return true;
   }
   async function escape(act) {
-    if (st.busy) return;
     const P = pvpCfg();
     if (!act && !P.on) return;
     let a = act || P.action;
     if (a === 'next' && !SL().length) { log('ℹ 沒有設掛機地圖表格，「回村換掛機點」改成回村'); a = 'home'; }
+    // 2.16.1：忙碌中（撿東西、走路…）被打也要能瞬移；回村／換點這種大動作才等手上的事做完
+    //   （以前一忙就直接不逃，冷卻還被用掉，8 秒內都不會再試）
+    if (st.busy && (a !== 'tp' || st.busy === '回村補給')) { st.lastPvpAt = 0; for (const k of Object.keys(HIT_KEY)) st['hitAt_' + k] = 0; return; }
+    let mine = '';   // 只清掉自己設的忙碌狀態（別的流程的不要動）
+    const setBusy = (v) => { st.busy = v; mine = v; };
     if (P.from) log('🛡 照' + P.from + '處理');
     try {
       if (a === 'tp') {
-        const ok = await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, act ? '被攻擊' : '躲避玩家');
+        st.lastTpAt = 0;   // 剛亂飛到人旁邊就被打，也要能馬上再飛
+        const ok = await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, act ? '被攻擊' : '躲避玩家', true);
         if (!ok && Date.now() - (st.escTpFailAt || 0) > 60000) { st.escTpFailAt = Date.now(); log('⚠ 要瞬移但沒瞬移成功（這張地圖可能不能瞬移，或沒有瞬間移動卷軸／MP 不夠）'); }
         if (P.after === 'stop') { await stopHunt(); log('已停止練功'); }
       } else if (a === 'home') {
-        st.busy = '逃回村';
+        setBusy('逃回村');
         const spot = spotHere();
         await stopHunt();
         await goHome();
@@ -2401,7 +2439,7 @@
         }
       } else if (a === 'next') {
         // 回村 → （等幾秒）→ 換到掛機地圖表格的下一個掛機點。不用瞬間移動卷軸，適合不能瞬移的地圖
-        st.busy = '逃回村';
+        setBusy('逃回村');
         const cur = curEntry();
         await stopHunt();
         await goHome();
@@ -2419,11 +2457,11 @@
         const mk = P.mark.trim();
         const b = mk ? (st.bookmarks.find((x) => nm(x.name) === mk) || st.bookmarks.find((x) => nm(x.name).includes(mk))) : null;
         if (!b) { log('❌ 找不到記憶座標「' + mk + '」，改用瞬移'); await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '躲避玩家'); }
-        else { st.busy = '換地圖'; await goTo(b, '「' + nm(b.name) + '」'); log('已換到「' + nm(b.name) + '」'); }
+        else { setBusy('換地圖'); await goTo(b, '「' + nm(b.name) + '」'); log('已換到「' + nm(b.name) + '」'); }
         if (P.after === 'stop') { await stopHunt(); log('已停止練功'); }
       }
     } catch (e) { log('❌ 逃跑失敗：' + e.message); notify('逃跑失敗：' + e.message); }
-    finally { if (st.busy !== '回村補給') st.busy = ''; }
+    finally { if (mine && st.busy === mine) st.busy = ''; }
   }
 
   // ======================= 地上物品：是誰的、能不能撿 =======================
@@ -2616,7 +2654,7 @@
     const old = L.find((x) => linkKey(x) === k);
     const rest = L.filter((x) => linkKey(x) !== k);
     rest.push(Object.assign({}, JSON.parse(JSON.stringify(s)), { at: Date.now() }));
-    try { localStorage.setItem(LINK_KEY, JSON.stringify(rest.slice(-300))); } catch (e) { /* 忽略 */ }
+    try { localStorage.setItem(LINK_KEY, JSON.stringify(rest.slice(-600))); } catch (e) { /* 忽略 */ }   // 跟匯入分機路線的上限一樣（以前 300，會把自己記的連結砍掉）
     if (!old) log('🗺 記住地圖連結：' + mapNm(s.mapId) + (s.kind === 'portal' ? ' 走入口' : ' 找「' + s.name + '」傳送') + ' → ' + mapNm(s.toMap));
   }
   // 從 from 地圖到 to 地圖：用記住的連結找最少步的走法（找不到回傳 null）
@@ -2737,6 +2775,7 @@
   function blackCheck() {
     const list = cfg.blacklist || [];
     if (!list.length || cfg.blackHitOnly) return false;   // 被打才飛：看到不飛，等他打我（在 onHit 處理）
+    if (W() && W().inVillage) return false;   // 村莊裡不飛（以前在村莊閒著每 6 秒燒一張卷軸）
     const bad = nearPcs().find((n) => list.includes(n));
     if (!bad || Date.now() - st.blackAt < 6000) return false;
     st.blackAt = Date.now();
@@ -2745,7 +2784,7 @@
   }
   function blackUse(bad, why) {
     const name = cfg.blackItem || '瞬間移動卷軸';
-    if (name.includes('瞬間移動')) { st.lastTpAt = 0; randomTp('item', name, 0, '黑名單「' + bad + '」' + why); return; }
+    if (name.includes('瞬間移動')) { st.lastTpAt = 0; randomTp('item', name, 0, '黑名單「' + bad + '」' + why, true); return; }
     const it = findItem(name);
     if (!it) { log('❌ 黑名單「' + bad + '」' + why + '，但背包沒有「' + name + '」'); return; }
     useItem(it); log('🚫 黑名單「' + bad + '」' + why + ' → 用了「' + it.n + '」');
@@ -2918,7 +2957,9 @@
       else if (now - pd.at < 2500) return false;
       else {
         st.convPend = null;
-        if ((st.convFails = (st.convFails || 0) + 1) >= 3) {
+        // 這段時間有放治癒術（也在扣 MP）→ MP 沒變多不一定是回魔沒效，不算失敗
+        const otherCast = (st.healSkillNext || 0) - 1500 > pd.at - 500;
+        if (!otherCast && (st.convFails = (st.convFails || 0) + 1) >= 3) {
           st.convFails = 0; st.convPauseUntil = now + 15000;
           log('⚠ 回魔技能連續 3 次沒效果（沒學會／冷卻中／施咒失敗）→ 停 15 秒');
           return false;
@@ -3111,7 +3152,10 @@
       }
       if (Date.now() - (st.dangerAt.get(key) || 0) < Math.max(0.5, r.sec || 2) * 1000) continue;
       const tp = /瞬間移動|傳送回家/.test(r.item);
-      if (tp && (st.busy || noMove)) continue;
+      // 2.16.1：忙碌中（撿東西、走路、回掛機中心…）低血也要能保命飛；只有回村補給途中不飛（多半已在村莊）
+      if (tp && (noMove || st.busy === '回村補給')) continue;
+      // 2.16.1：保命瞬移飛走後，血沒再掉、身邊也沒怪 → 不要每隔幾秒一直飛（以前會一直燒卷軸直到血回來）
+      if (/瞬間移動/.test(r.item) && st.dangerTp && Date.now() - st.dangerTp.at < 60000 && st.hp >= st.dangerTp.hp && mobsNear(3) === 0) continue;
       st.dangerAt.set(key, Date.now());
       const what = (mp ? 'MP ' : 'HP ') + cur + '/' + max + ' 低於 ' + r.pct + '%';
       const it = findItem(r.item);
@@ -3120,7 +3164,7 @@
         continue;
       }
       if (/瞬間移動/.test(r.item)) {
-        st.lastTpAt = 0;
+        st.lastTpAt = 0; st.dangerTp = { at: Date.now(), hp: st.hp };
         randomTp('item', r.item, 0, what, true).then((ok) => { if (!ok && !st.dead) log('⚠ 保命瞬移沒成功（5 秒內沒傳送：這張地圖可能不能瞬移，或卷軸用完）'); }).catch(() => {});
       }
       else {
@@ -3142,7 +3186,8 @@
     const pd = st.potPend;
     if (pd && now - pd.at >= 650) {   // 背包數字大約 0.3～0.5 秒才更新，等久一點再判斷
       st.potPend = null;
-      const it = findItem(pd.name);
+      // 看同一瓶（同一個道具編號）；那瓶整個用完消失＝有喝到
+      const it = pd.id ? items().find((x) => x.id === pd.id) : findItem(pd.name);
       const cnt = it ? (it.count || 0) : 0;
       if (cnt < pd.count) st.potGap = Math.max(650, (st.potGap || 750) - 15);       // 有吃到 → 縮短一點
       else { st.potGap = Math.min(1500, (st.potGap || 750) + 40); st.potNext = now; }   // 被擋 → 拉長、馬上再補
@@ -3169,9 +3214,9 @@
         //   現在：直接送、一次只送一發；送完等結果（MP 有沒有扣）再決定下一發；MP 不夠或連續沒效就停一陣子、改用下一條。
         // 每一條治癒技能自己設「MP 低於幾 % 不放」（沒設＝20%）；也要夠這招的 MP
         const mpMin = r.mpPct !== undefined && r.mpPct !== null ? Number(r.mpPct) : 20;
-        if (mp || !st.maxMp || st.mp * 100 / st.maxMp < mpMin || st.mp < (st.healSkillCost || 5)) continue;
+        if (mp || !st.maxMp || st.mp * 100 / st.maxMp < mpMin || st.mp < (st.healSkillCost || 5) || silenced()) continue;   // 中沉默放不出來 → 直接用下一條
         if (now < (st.healSkillPause || 0)) continue;
-        if (st.skPend || now < (st.healSkillNext || 0)) return;
+        if (st.skPend || now < (st.healSkillNext || 0)) continue;   // 技能在等結果：下面的藥水列照自己的冷卻喝（以前會被擋住不喝）
         const me = selfEnt(); if (!me || !me.obj) return;
         let at = null; try { at = W().map.toWorld(me.gx, me.gy); } catch (x) { /* 忽略 */ }
         try { net.send(Object.assign({ t: 'skill.cast', skillId: Number(sk[1]), targetId: me.obj.id }, at ? { x: at.x, y: at.y } : {})); } catch (e) { return; }
@@ -3187,7 +3232,7 @@
       }
       if (st.potPend || now < (st.potNext || 0)) return;
       try { net.send({ t: 'item.use', id: it.id }); } catch (e) { return; }
-      st.potPend = { name: r.item, count: it.count || 0, at: now };
+      st.potPend = { name: r.item, id: it.id, count: it.count || 0, at: now };
       st.potNext = now + (st.potGap || 750); st.healSentAt = now;
       if (now - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = now; log('⚠ ' + what + ' → 用「' + it.n + '」'); }
       return;
@@ -3207,13 +3252,14 @@
     // 掛機地圖排程：照優先順序找第一個現在可以去的；已經在那裡就直接開始
     st.curSpot = null; st.hereSpot = null; st.entryCenter = null; st.rotIdleAt = Date.now();
     // 自動登入後「去哪裡」：here 原地直接練／home 先用回家卷軸回村補給再回練功點（只管這一次）
-    const lw = st.loginWhere; st.loginWhere = '';
+    const lw = st.loginWhere; st.loginWhere = ''; st.stayHere = false;
     if (lw === 'here') {
       setTimeout(() => {
         if (!cfg.on || st.busy || st.dead || semi()) return;
         if (W() && W().inVillage) { log('ℹ 自動登入後在村莊裡，不能原地練 → 照掛機地圖設定走'); st.loginWhere = ''; onStart(); return; }
         const sp = spotHere();
         if (sp && sp.gx !== undefined) { st.hereSpot = sp; st.entryCenter = { mapId: sp.mapId, gx: sp.gx, gy: sp.gy }; }
+        st.stayHere = true;   // 補給完回這裡、排程不拉走（直到你重新按開始）
         if (!st.hunting) startHunt();
         log('▶ 自動登入後：原地直接練（全自動）');
       }, 1500);
@@ -3372,7 +3418,8 @@
     if (cfg.loginChar && cfg.loginChar !== 'last' && !(st.charList && st.charList.length) && Date.now() - st.loginGoneAt < 15000) return;
     const pick = loginPickChar();
     if (!pick.name) { if (!st.relogNoName) { st.relogNoName = true; log('⚠ ' + (pick.why || '不知道要選哪個角色（還沒記到角色名字），請自己選一次')); } return; }
-    if (Date.now() - (st.charEnterAt || 0) < 8000 || (st.charEnterN || 0) >= 5) return;
+    // 前 5 次每 8 秒試一次；還進不去（伺服器剛開）就改成每 2 分鐘試一次，不會永遠停在選角畫面
+    if (Date.now() - (st.charEnterAt || 0) < ((st.charEnterN || 0) >= 5 ? 120000 : 8000)) return;
     st.charEnterAt = Date.now(); st.charEnterN = (st.charEnterN || 0) + 1;
     log('🔑 自動選角色「' + pick.name + '」進遊戲' + (pick.why ? '（' + pick.why + '）' : ''));
     try { net.send({ t: 'char.enter', name: pick.name }); } catch (e) { /* 忽略 */ }
@@ -3421,10 +3468,12 @@
         if (cfg.on && !semi()) { log(where === 'here' ? '▶ 自動登入後：原地直接練' : '▶ 自動登入後：先回村補給'); onStart(); return; }   // 已經是全自動：直接照這個開始
       }
     }
-    if (m === 'keep') { log('▶ 自動登入後：照上次自己選的模式（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); return; }
+    if (m === 'keep') { log('▶ 自動登入後：照上次自己選的模式（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); if (cfg.on && !semi()) onStart(); return; }
     if (m === 'off') { if (cfg.on) setCfg({ on: false }); log('⏸ 自動登入後：停止（照設定，只登入不開輔助）'); return; }
     log('▶ 自動登入後：開啟' + (m === 'semi' ? '半自動' : '全自動'));
+    const already = cfg.on && (cfg.mode || 'full') === (m === 'semi' ? 'semi' : 'full');
     setCfg({ on: true, mode: m === 'semi' ? 'semi' : 'full' });
+    if (already && m !== 'semi') onStart();   // 本來就開著全自動：setCfg 不會重新開始 → 自己叫一次（不然 ATS 沒開、站著不動）
   }
 
   // ======================= 每秒檢查 =======================
@@ -3434,8 +3483,8 @@
     try { relogStep(); } catch (e) { /* 忽略 */ }        // 重整後自動登入、選角
     try { loginApply(); } catch (e) { /* 忽略 */ }       // 自動登入進遊戲後開模式
     if (!WL) return;
-    recordSpell();   // 有放到技能就記住它的中文名（永久）
-    learnPoison();   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
+    try { recordSpell(); } catch (e) { /* 忽略 */ }   // 有放到技能就記住它的中文名（永久）
+    try { learnPoison(); } catch (e) { /* 忽略 */ }   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
     const me = selfEnt();
     if (me && (me.dead || st.hp === 0 && st.maxHp > 0)) {
       if (!st.dead) { st.dead = true; log('💀 角色死亡'); if (cfg.on && cfg.stopOnDeath && !(SL().length && ROT().afterDeath)) notify('角色死亡，輔助暫停'); }
@@ -3472,7 +3521,7 @@
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
     // 其他功能（寵物照顧、保命、黑名單、撿東西、沒經驗／沒怪瞬移…）全部照各自的開關運作。
     if (semi()) {
-      petCare();                                   // 寵物補血／加速／復活（照寵物設定；只放技能或用道具）
+      try { petCare(); } catch (e) { /* 忽略 */ }   // 寵物補血／加速／復活（照寵物設定；只放技能或用道具）
       if (dangerCheck()) return;                   // 保命：喝水／用道具／低血瞬移（照保命設定）
       if (st.busy) return;
       if (cfg.blackOn && blackCheck()) return;     // 黑名單出現就飛（照黑名單設定）
@@ -3489,7 +3538,7 @@
       return;
     }
     // 0. 寵物照顧（補血/加速/復活；只送技能，不移動、不阻擋後面的邏輯）
-    petCare();
+    try { petCare(); } catch (e) { /* 忽略 */ }
     // 0a. 剛上線（斷線重登、輔助剛開）：等 10 秒讓寵物出現，身上沒有寵物 → 不管在不在練功點都先去領寵（選填）
     if (!st.enterAt && selfEnt()) st.enterAt = Date.now();
     if (cfg.petLoginRetrieve && !st.loginPetChecked && st.enterAt && Date.now() - st.enterAt > 10000 && !st.busy && selfName() && st.invKnown) {
@@ -3500,7 +3549,7 @@
       }
     }
     // 0b. 沒有活著的寵物 → 自動去保管處領寵（要有說話卷軸、在練功時；60 秒最多一次）
-    if (myPets().some((e) => !e.dead)) { try { localStorage.setItem('ydHelper.hadPets', String(Date.now())); } catch (e) { /* 忽略 */ } }
+    if (Date.now() - (st.hadPetsSaved || 0) > 60000 && myPets().some((e) => !e.dead)) { st.hadPetsSaved = Date.now(); try { localStorage.setItem('ydHelper.hadPets', String(Date.now())); } catch (e) { /* 忽略 */ } }   // 一分鐘寫一次就好
     const hadPets = (() => { try { return Number(localStorage.getItem('ydHelper.hadPets') || 0) > 0; } catch (e) { return false; } })();
     if ((cfg.petRetrieve || cfg.petDead === 'store' || hadPets) && st.hunting && !st.busy && selfName() && goldNow() >= 50
         && myPets().filter((e) => !e.dead).length === 0 && (findItem('說話卷軸') || keeperSpots().length)
@@ -3538,7 +3587,14 @@
       // 排程：上次去掛機點失敗、停在半路 → 1 分半後換下一個能去的試試
       if (curE && st.spotFail.has(curE.id) && Date.now() - (st.spotSince || 0) > 90000) {
         const n = nextEntry(curE); st.spotSince = Date.now();
-        if (n) { goEntry(n, '「' + entryLabel(curE) + '」去不了（' + st.spotFail.get(curE.id) + '）', { hunt: true }); return; }
+        if (!(st.spotRetryN instanceof Map)) st.spotRetryN = new Map();
+        const tries = n ? (st.spotRetryN.get(n.id) || 0) : 0;
+        if (n && tries >= 3) {
+          // 2.16.1：同一個點連續失敗 3 次 → 先停 30 分鐘（以前每 90 秒一直重試，一直花錢坐傳送、燒卷軸）
+          st.spotSince = Date.now() + 30 * 60000 - 90000; st.spotRetryN.set(n.id, 0);
+          log('⚠ 「' + entryLabel(n) + '」連續 3 次去不了（' + (st.spotFail.get(n.id) || st.spotFail.get(curE.id) || '') + '）→ 30 分鐘後再試');
+          notify('掛機點連續去不了，30 分鐘後再試');
+        } else if (n) { st.spotRetryN.set(n.id, tries + 1); goEntry(n, '「' + entryLabel(curE) + '」去不了（' + st.spotFail.get(curE.id) + '）', { hunt: true }); return; }
       }
       localBuy(); return;
     }
@@ -3762,7 +3818,13 @@
       if (cfg.loginStart && !inGameNow()) { sessionStorage.setItem('ydHelper.relog', String(Date.now())); log('🔑 打開程式自動登入：等登入畫面出來'); }
     }
   } catch (e) { /* 忽略 */ }
-  const tickTimer = setInterval(tick, 1000);
+  // 每秒檢查：哪個功能出錯都不能讓這一秒的保命不做；出錯也要記到紀錄（以前靜靜地每秒中斷，查不出原因）
+  const tickTimer = setInterval(() => {
+    try { tick(); } catch (e) {
+      try { if (cfg.on && !st.dead) dangerCheck(); } catch (x) { /* 忽略 */ }
+      if (Date.now() - (st.tickErrAt || 0) > 60000) { st.tickErrAt = Date.now(); try { log('⚠ 輔助內部出錯（已略過這一秒）：' + (e && e.message)); } catch (x) { /* 忽略 */ } }
+    }
+  }, 1000);
   const healTimer = setInterval(() => { try { healTick(); } catch (e) { /* 忽略 */ } }, 100);
   const sampleTimer = setInterval(sample, 250);
   function dispose() {
@@ -3799,7 +3861,7 @@
       goEntry(e, '手動換點', { hunt: true }); return;
     }
     if (a === 'survey') return survey();
-    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) onStart(); else abortAll(true); }
+    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) { st.spotFail.clear(); st.supplyFailAt = 0; if (st.spotRetryN instanceof Map) st.spotRetryN.clear(); onStart(); } else abortAll(true); }
     if (a === 'start' && !cfg.on) act('toggle');
     if (a === 'stop') { st.surveyStop = true; if (cfg.on) act('toggle'); }
     if (a === 'supply') supplyTrip('手動測試', { resume: st.hunting });
