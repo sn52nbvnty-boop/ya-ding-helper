@@ -1,9 +1,9 @@
 {
   "ver": 18,
-  "notes": "js 2.14.1：每個村莊傳送師價格各自記、自動算最便宜的轉乘；領寵算來回總價最便宜；去掛機點挑最便宜的坐法。",
+  "notes": "js 2.14.2：妖精森林沒有傳送師（不再走去看）；去遠的掛機點先用說話卷軸免費飛到最近的村莊再走；傳送師價格各村各算最便宜。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
   "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "93a6e89e62ee53f777ed6d59dcf56da0e1858236fa27c2b9f0fbf624271b0711",
+  "js_sha": "766bcc05e49af9d4b2a27e7f8ea69e5f34e5586dc2b39e6053e0dd4928218b87",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
