@@ -1,9 +1,9 @@
 {
-  "ver": 26,
-  "notes": "第26版：自動登入可選模式與登入後去哪；掛機地圖新增「上一次的練功地點」。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v26/ya-ding-helper.exe",
-  "exe_sha": "a7aaa3557c86d2e108b784fd9092e6191d2b93a154918fa1f5d45f02226c9fe9",
+  "ver": 27,
+  "notes": "第27版：整體檢查修正（保命、逃跑、喝藥、領寵、排程、自動更新安全、效能）。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
+  "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "9c9aa55f11e7103cd03f77340cbff4fa784bc2c425052047ac8c9203346c788f",
+  "js_sha": "28198bd3f0b4aa93cd0ee21336ef49dbf6658bf339994dcc9be9d377cb1f44a2",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
