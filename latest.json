@@ -1,9 +1,9 @@
 {
-  "ver": 19,
-  "notes": "第19版：保命頁新增「自動回魔」— HP 高於幾 %、MP 低於幾 % 自動放魂體轉換／心靈轉換（二選一）。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v19/ya-ding-helper.exe",
-  "exe_sha": "b7a9ca29120fd7491eee5b69fbbbf76a2e79c13968d73aeaf052306804fc83d8",
+  "ver": 20,
+  "notes": "第20版：保命頁新增「變身固定」— 被別人亂變身會自動用變形卷軸變回原樣或指定的變身（清單附等級）；變身被拆下的武器，變回來後自動裝回。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v20/ya-ding-helper.exe",
+  "exe_sha": "2a5cbac2e9a73f5675b0132853d2d05e04d6afb601f237c073b59dfec5922e24",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "43c0615738265e61464e8e35905e5b0d7d27fc0d1897dd522c91d6f50a5f8142",
+  "js_sha": "d34769b3017e1f3fbc3fa3c293337dda45e6fff21edcac3361298ad97c3b7605",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
