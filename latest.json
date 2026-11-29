@@ -1,8 +1,8 @@
 {
-  "ver": 23,
-  "notes": "第23版：被玩家變身可自動加入黑名單、可立刻瞬移。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v23/ya-ding-helper.exe",
-  "exe_sha": "a654c483326e74c0e33c9014d90758ff23e62a8de2557c0837532f1b31094f5e",
+  "ver": 24,
+  "notes": "第24版：寵物卡地圖自動瞬移、保命卷軸不排隊、回魔可連續放。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v24/ya-ding-helper.exe",
+  "exe_sha": "2705c23c089fb4b2354c8206c7461b2aa86bad387b7f36e5aa8934fa76f8d3a0",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
   "js_sha": "c3fba6f0d3ba008af375f10008284e4e241b838fc400976d6df70a3c7d025f0d",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
