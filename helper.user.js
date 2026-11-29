@@ -129,6 +129,7 @@
     petFleeOn: false, petFleeMob: false, petFleePc: true, // 寵物被打就瞬移（怪／玩家可分別勾）
     petDead: 'none', petReviveItem: '復活卷軸',            // 寵物死掉：none 不處理／revive 用復活卷軸／store 回保管處領
     petRetrieve: false,                                   // 沒有寵物時，自動用說話卷軸飛去寵物保管處領寵
+    petLoginRetrieve: false,                              // 剛上線（或輔助剛開）身上沒有寵物 → 不管在哪都先去保管處領寵（選填）
     panelX: -1, panelY: 80, panelOpen: true,
   };
   const KEY = 'ydHelper.cfg';
@@ -284,7 +285,7 @@
       case 'self.invMax': if (m.max > 0) st.invMax = m.max; break;
       case 'info.maps': learnMapNames(m.maps); break;
       case 'info.map': if (m.map) learnMapNames([m.map]); break;
-      case 'world.enter': st.inv.clear(); st.exp = -1; st.trail = null; st.silenceUntil = 0; break;
+      case 'world.enter': st.enterAt = Date.now(); st.loginPetChecked = false; st.inv.clear(); st.exp = -1; st.trail = null; st.silenceUntil = 0; break;
       case 'buff.icon': noteBuffIcon(m); break;
       case 'obj.attack': noteMobHit(m.id, m.targetId); if (m.targetId && m.targetId === selfId()) onHit(m.id); else if (m.targetId && isMyPet(m.targetId)) onPetHit(m.id); break;
       case 'obj.attackMany': (m.hits || []).forEach((h) => noteMobHit(m.id, h.id)); if ((m.hits || []).some((h) => h.id === selfId())) onHit(m.id); else if ((m.hits || []).some((h) => isMyPet(h.id))) onPetHit(m.id); break;
@@ -3174,11 +3175,33 @@
   // 登入：帳號密碼是 Chrome 記住的，網頁裡的程式拿不到密碼（Chrome 要有真的點擊才交出來），
   //   所以這裡只回報「登入畫面在哪」，由桌面程式送真的點擊到密碼欄再按 Enter（密碼完全不經過輔助）。
   // 選角：直接送「進入角色」（跟你點角色再按 ok 一樣），不點畫面，不會誤按到「刪除角色」。
-  function relogActive() { try { const t = Number(sessionStorage.getItem('ydHelper.relog') || 0); return t > 0 && Date.now() - t < 15 * 60000; } catch (e) { return false; } }
+  // 伺服器常常維護／重開：斷線後 12 小時內都會一直試著登入（以前 15 分鐘就放棄）
+  function relogActive() { try { const t = Number(sessionStorage.getItem('ydHelper.relog') || 0); return t > 0 && Date.now() - t < 12 * 3600000; } catch (e) { return false; } }
+  // 登入畫面上的「伺服器維護中，請稍後再試」之類的提示框：按掉它（只是關提示，跟你按「確定」一樣）
+  function closeLoginPopup() {
+    try {
+      for (const el of document.querySelectorAll('.wl-centry__popup')) {
+        if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') continue;
+        const t = (el.innerText || '').replace(/\s+/g, ' ');
+        if (!/維護|請稍後再試|Error Code|上次的連線已結束/.test(t)) continue;
+        const b = el.querySelector('[data-csb="Bt_Ok_2"]') || [...el.querySelectorAll('*')].find((x) => !x.children.length && /^(確定|ok)$/i.test((x.textContent || '').trim()));
+        if (b) { b.click(); return t.slice(0, 20); }
+      }
+    } catch (e) { /* 忽略 */ }
+    return '';
+  }
   function loginBox() {
     try {
       const pw = [...document.querySelectorAll('input[type=password]')].find((i) => i.getBoundingClientRect().width > 0);
-      if (!pw) return null;
+      if (!pw) { st.loginSeenAt = 0; return null; }
+      // 節奏：剛看到登入畫面的 100 秒內照常試（桌面程式每 15 秒按一次）；
+      //   之後改成每 60 秒開放 3 秒讓桌面程式再按一次（維護很久也會一直試，但不會狂按）。
+      const now = Date.now();
+      if (!st.loginSeenAt) st.loginSeenAt = now;
+      const el = now - st.loginSeenAt;
+      if (el > 100000 && (el - 100000) % 60000 > 3000) return null;
+      const why = closeLoginPopup();
+      if (why && now - (st.loginPopLogAt || 0) > 50000) { st.loginPopLogAt = now; log('🔧 登入畫面顯示「' + why + '」→ 按掉，等一下再試著登入'); }
       const r = pw.getBoundingClientRect(), cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
       return { pw: [cx, cy], ok: [cx - 2, Math.round(cy + r.height * 11.2)] };
     } catch (e) { return null; }
@@ -3267,6 +3290,15 @@
     }
     // 0. 寵物照顧（補血/加速/復活；只送技能，不移動、不阻擋後面的邏輯）
     petCare();
+    // 0a. 剛上線（斷線重登、輔助剛開）：等 10 秒讓寵物出現，身上沒有寵物 → 不管在不在練功點都先去領寵（選填）
+    if (!st.enterAt && selfEnt()) st.enterAt = Date.now();
+    if (cfg.petLoginRetrieve && !st.loginPetChecked && st.enterAt && Date.now() - st.enterAt > 10000 && !st.busy && selfName() && st.invKnown) {
+      st.loginPetChecked = true;
+      if (myPets().filter((e) => !e.dead).length === 0) {
+        if (goldNow() < 50) log('💸 剛上線身上沒有寵物，但金幣不到 50 元，領不了寵');
+        else { st.petRetrieveAt = Date.now(); retrievePets('剛上線，身上沒有寵物'); return; }
+      }
+    }
     // 0b. 沒有活著的寵物 → 自動去保管處領寵（要有說話卷軸、在練功時；60 秒最多一次）
     if (myPets().some((e) => !e.dead)) { try { localStorage.setItem('ydHelper.hadPets', String(Date.now())); } catch (e) { /* 忽略 */ } }
     const hadPets = (() => { try { return Number(localStorage.getItem('ydHelper.hadPets') || 0) > 0; } catch (e) { return false; } })();
