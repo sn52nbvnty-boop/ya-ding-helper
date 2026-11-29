@@ -331,7 +331,11 @@
     const me = W().self;
     const isPc = e.obj.kind === 'pc';
     const isPet = e.obj.kind === 'npc' && e.obj.master && (!me || e.obj.master !== (me.obj && me.obj.name));
-    if (!isPc && !isPet) return;
+    if (!isPc && !isPet) {
+      // 被怪物打：只有這張地圖自己設定了「人物被怪物打」才處理
+      if (e.obj.kind === 'npc' && !e.obj.master) hitDo('me', 'mob', nm(e.obj.name));
+      return;
+    }
     // 記下誰打我（寵物算主人）；設定要的話自動加入黑名單
     const who = nm(isPc ? e.obj.name : e.obj.master);
     if (who) {
@@ -343,7 +347,9 @@
         return;
       }
     }
-    if (!cfg.on || !pvpCfg().on || (isPet && !cfg.pvpPet)) return;   // 被玩家攻擊逃跑：照 pvpOn（或這個掛機點自己的設定），半自動一樣會做
+    if (isPet && !cfg.pvpPet) return;
+    if (hitDo('me', 'pc', who)) return;          // 這張地圖自己設定的「人物被玩家打」
+    if (!cfg.on || !pvpCfg().on) return;   // 被玩家攻擊逃跑：照 pvpOn，半自動一樣會做
     if (Date.now() - st.lastPvpAt < 8000) return;
     st.lastPvpAt = Date.now();
     log('⚠ 被玩家攻擊：' + nm(isPc ? e.obj.name : e.obj.master));
@@ -409,20 +415,14 @@
   }
   // 寵物被攻擊 → 瞬移（怪／玩家可分別勾）
   function onPetHit(attackerId) {
-    // 這張掛機地圖勾了「我的寵物被玩家打也算」→ 寵物被玩家（或玩家的寵物）打，照這張地圖的被玩家攻擊動作處理，不用寵物區的瞬移
-    const a0 = cfg.on && W() && W().ents && W().ents.get(attackerId);
+    // 這張掛機地圖自己設定了四格 → 寵物被玩家打／被怪物打 各照各的，不用寵物區的「寵物被打就瞬移」
+    const a0 = W() && W().ents && W().ents.get(attackerId);
     if (a0 && a0.obj && attackerId !== selfId()) {
       const byPc = a0.obj.kind === 'pc';
       const byPet = a0.obj.kind === 'npc' && a0.obj.master && nm(a0.obj.master) !== selfName();
-      const P = pvpCfg();
-      if (P.on && P.petHit && (byPc || (byPet && cfg.pvpPet))) {
-        if (Date.now() - st.lastPvpAt >= 8000) {
-          st.lastPvpAt = Date.now();
-          log('⚠ 寵物被玩家攻擊：' + nm(byPc ? a0.obj.name : a0.obj.master) + '（照這張地圖的被玩家攻擊設定）');
-          escape();
-        }
-        return;
-      }
+      const byMob = a0.obj.kind === 'npc' && !a0.obj.master;
+      if (byPc || (byPet && cfg.pvpPet)) { if (hitDo('pet', 'pc', nm(byPc ? a0.obj.name : a0.obj.master))) { st.petHitAt = Date.now(); return; } }
+      else if (byMob) { if (hitDo('pet', 'mob', nm(a0.obj.name))) { st.petHitAt = Date.now(); return; } }
     }
     st.petHitAt = Date.now();
     if (!cfg.on || !cfg.petFleeOn || st.busy) return;   // 寵物被打逃跑：照 petFleeOn，半自動一樣會做
@@ -454,6 +454,7 @@
         return;
       }
     }
+    if (hitDo('pet', 'mob', '', '（血 ' + from + '% → ' + to + '%，魔法或遠距離）')) return;   // 這張地圖自己設定的「寵物被怪物打」
     if (!cfg.on || !cfg.petFleeOn || !cfg.petFleeMob || st.busy) return;
     if (Date.now() - (st.petFleeAt || 0) < 8000) return;
     st.petFleeAt = Date.now();
@@ -2085,22 +2086,50 @@
   //   列的 pvpMode：''／'global' 用共用、'own' 這裡自己設定、'off' 這裡被打不逃；pvpPetHit 我的寵物被玩家打也算
   function pvpCfg() {
     const cur = SL().length ? curEntry() : null;
-    if (cur && cur.pvpMode === 'off') return { on: false };
-    if (cur && cur.pvpMode === 'own') {
-      return { on: true, action: cur.pvpAction || 'tp', mark: String(cur.pvpMark || ''), after: cur.pvpAfter || 'continue', backSec: Number(cur.pvpBackSec) || 0, petHit: !!cur.pvpPetHit, from: '「' + entryLabel(cur) + '」自己的設定' };
+    if (cur && (cur.pvpMode === 'own' || cur.pvpMode === 'off')) {
+      const a = hitAct('me', 'pc');
+      return { on: a !== 'none', action: a, mark: String(cur.pvpMark || ''), after: cur.pvpAfter || 'continue', backSec: Number(cur.pvpBackSec) || 0, from: '「' + entryLabel(cur) + '」自己的設定' };
     }
     return { on: !!cfg.pvpOn, action: cfg.pvpAction, mark: String(cfg.pvpMark || ''), after: cfg.pvpAfter, backSec: Number(cfg.pvpBackSec) || 0, petHit: false, from: '' };
   }
-  async function escape() {
+  // 這張掛機地圖「被打時：這裡自己設定」的四格：who 'me' 人物／'pet' 寵物，by 'pc' 玩家／'mob' 怪物
+  //   回傳動作（none 不處理／tp／home／next／mark）；這張地圖沒有自己設定就回傳 null（照共用設定）
+  const HIT_KEY = { mepc: 'hitMePc', memob: 'hitMeMob', petpc: 'hitPetPc', petmob: 'hitPetMob' };
+  function hitAct(who, by) {
+    const cur = SL().length ? curEntry() : null;
+    if (!cur || (cur.pvpMode !== 'own' && cur.pvpMode !== 'off')) return null;
+    if (cur.pvpMode === 'off') return 'none';
+    const k = HIT_KEY[who + by], v = cur[k];
+    if (v) return v;
+    // 舊資料相容：只有 pvpAction／pvpPetHit
+    if (k === 'hitMePc') return cur.pvpAction || 'tp';
+    if (k === 'hitPetPc') return cur.pvpPetHit ? (cur.pvpAction || 'tp') : 'none';
+    return 'none';
+  }
+  const ACT_TXT = { tp: '瞬移', home: '回村', next: '回村後換下一個掛機點', mark: '換地圖' };
+  // 照四格設定處理一次被打（同一種情況 8 秒內只處理一次）
+  function hitDo(who, by, name, extra) {
+    const act = hitAct(who, by);
+    if (act === null) return false;              // 沒有自己設定 → 呼叫的人照共用設定
+    if (!cfg.on || act === 'none') return true;  // 設「不處理」：不飛
+    const k = 'hitAt_' + who + by;
+    if (Date.now() - (st[k] || 0) < 8000) return true;
+    st[k] = Date.now();
+    log((who === 'me' ? '⚠ 人物' : '🐾 寵物') + '被' + (by === 'pc' ? '玩家' : '怪物') + (name ? '「' + name + '」' : '') + '打' + (extra || '') + ' → ' + (ACT_TXT[act] || act) + '（這張地圖的設定）');
+    escape(act);
+    return true;
+  }
+  async function escape(act) {
     if (st.busy) return;
     const P = pvpCfg();
-    if (!P.on) return;
-    let a = P.action;
+    if (!act && !P.on) return;
+    let a = act || P.action;
     if (a === 'next' && !SL().length) { log('ℹ 沒有設掛機地圖表格，「回村換掛機點」改成回村'); a = 'home'; }
     if (P.from) log('🛡 照' + P.from + '處理');
     try {
       if (a === 'tp') {
-        await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '躲避玩家');
+        const ok = await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, act ? '被攻擊' : '躲避玩家');
+        if (!ok && Date.now() - (st.escTpFailAt || 0) > 60000) { st.escTpFailAt = Date.now(); log('⚠ 要瞬移但沒瞬移成功（這張地圖可能不能瞬移，或沒有瞬間移動卷軸／MP 不夠）'); }
         if (P.after === 'stop') { await stopHunt(); log('已停止練功'); }
       } else if (a === 'home') {
         st.busy = '逃回村';
