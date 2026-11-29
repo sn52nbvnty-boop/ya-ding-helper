@@ -1,9 +1,9 @@
 {
   "ver": 18,
-  "notes": "js 2.14.0：打開傳送師清單就記價格；領寵坐最便宜的傳送師、領完傳回出發村莊；去掛機點坐傳送師能少走很多就坐。",
+  "notes": "js 2.14.1：每個村莊傳送師價格各自記、自動算最便宜的轉乘；領寵算來回總價最便宜；去掛機點挑最便宜的坐法。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
   "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "43b05f01932e861851ed948de6fb1b27575909da902380a8cdce3588c19ec5ca",
+  "js_sha": "93a6e89e62ee53f777ed6d59dcf56da0e1858236fa27c2b9f0fbf624271b0711",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
