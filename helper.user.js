@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.15.0';
+  const VERSION = '2.15.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -107,12 +107,12 @@
       { stat: 'hp', pct: 25, item: '瞬間移動卷軸', sec: 5 },
     ],
     autoAts: true,             // 按開始輔助時，自動開 ATS 自動練功
-    reconnectOn: true,         // 斷線（畫面出現「遊戲已關閉／請按 F5」）自動重整網頁重連
+    reconnectOn: true,         // 自動登入總開關：斷線（畫面出現「遊戲已關閉／請按 F5」）→ 自動重整、登入、選角
     // --- 自動登入（「自動登入」分頁）---
     loginStart: false,         // 打開程式（遊戲網頁第一次載入）停在登入畫面也自動登入（不只斷線後）
     loginChar: 'last',         // 選哪個角色：last 上一次玩的／slot1 左／slot2 中／slot3 右／name 指定名字
     loginCharName: '',         // loginChar = name 時的角色名字
-    loginMode: 'full',         // 進遊戲後：full 全自動（預設）／semi 半自動／keep 照斷線前／off 不開
+    loginMode: 'full',         // 進遊戲後：full 全自動（預設）／semi 半自動／off 停止／keep 上次自己選的模式
     loginDelay: 5,             // 進遊戲後等幾秒再開始（等寵物、背包載入）
     // --- 撿地上的東西 ---
     lootOn: false,             // 輔助自己撿地上的東西
@@ -3275,7 +3275,7 @@
     const gap = Math.min(300000, 25000 * Math.pow(2, n));   // 25 秒、50 秒、100 秒…最多 5 分鐘（伺服器維修中也不會狂重整）
     if (now - ss('ydHelper.reloadAt') < gap) return;
     ss('ydHelper.reloadAt', now); ss('ydHelper.reloadN', n + 1);
-    if (cfg.on) ss('ydHelper.relog', now);                  // 輔助開著才自動重新登入、自動選角
+    ss('ydHelper.relog', now);                              // 有勾自動登入就重新登入、選角（登入後開哪個模式照「自動登入」分頁）
     st.discSeen = 0;
     try { log('🔌 偵測到斷線（' + why + '）→ 自動重新整理網頁重連'); } catch (e) { /* 忽略 */ }
     try { notify('偵測到斷線，自動重整網頁重連'); } catch (e) { /* 忽略 */ }
@@ -3380,8 +3380,8 @@
     if (!st.loginApplyAt || Date.now() < st.loginApplyAt || !inGameNow()) return;
     st.loginApplyAt = 0;
     const m = cfg.loginMode || 'full';
-    if (m === 'keep') { log('▶ 自動登入後：照斷線前的狀態（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); return; }
-    if (m === 'off') { if (cfg.on) setCfg({ on: false }); log('⏸ 自動登入後：不開輔助（照設定）'); return; }
+    if (m === 'keep') { log('▶ 自動登入後：照上次自己選的模式（' + (cfg.on ? (semi() ? '半自動' : '全自動') : '停止') + '）'); return; }
+    if (m === 'off') { if (cfg.on) setCfg({ on: false }); log('⏸ 自動登入後：停止（照設定，只登入不開輔助）'); return; }
     log('▶ 自動登入後：開啟' + (m === 'semi' ? '半自動' : '全自動'));
     setCfg({ on: true, mode: m === 'semi' ? 'semi' : 'full' });
   }
