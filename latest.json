@@ -1,9 +1,9 @@
 {
   "ver": 18,
-  "notes": "js 2.13.3：回卷落點沒有雜貨店時，用說話卷軸飛到有店的村莊買賣，買完用回卷回去照路走；路過玩家不算被打。",
+  "notes": "js 2.13.4：打寵物的玩家也自動加入黑名單；回卷落點沒店用說話卷軸飛村買賣，買完回卷；路過玩家不算被打。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
   "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "39e7d35dffcb80c0f658d506100dc1e036c81cae2afbf74928951f8c19a38d02",
+  "js_sha": "31f74a230f747da15c0ffb941416c0a6b4f1ddbb977eea70d4a791a834fe3645",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
