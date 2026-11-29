@@ -1,9 +1,9 @@
 {
-  "ver": 18,
-  "notes": "js 2.14.2：妖精森林沒有傳送師（不再走去看）；去遠的掛機點先用說話卷軸免費飛到最近的村莊再走；傳送師價格各村各算最便宜。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
-  "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
+  "ver": 19,
+  "notes": "第19版：保命頁新增「自動回魔」— HP 高於幾 %、MP 低於幾 % 自動放魂體轉換／心靈轉換（二選一）。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v19/ya-ding-helper.exe",
+  "exe_sha": "b7a9ca29120fd7491eee5b69fbbbf76a2e79c13968d73aeaf052306804fc83d8",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "766bcc05e49af9d4b2a27e7f8ea69e5f34e5586dc2b39e6053e0dd4928218b87",
+  "js_sha": "43c0615738265e61464e8e35905e5b0d7d27fc0d1897dd522c91d6f50a5f8142",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
