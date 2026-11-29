@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.12.2';
+  const VERSION = '2.13.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -63,6 +63,8 @@
     tpBy: 'item',              // 瞬移方式：item／skill
     tpItem: '瞬間移動卷軸',
     tpSkill: 5,
+    tpUseSkill: true,          // 瞬移可以用技能（取消勾＝絕不用技能瞬移）
+    tpUseItem: true,           // 瞬移可以用道具（取消勾＝絕不用卷軸瞬移，省錢）
     skillMpPct: 20,            // 用技能（瞬移／回村／回練功點／解毒…）時，MP 低於這個 % 就改用道具
     // --- 中毒自動解毒（技能 MP 不足就用道具）---
     cureOn: true,
@@ -817,7 +819,19 @@
     // 優先順序由 by 決定（'skill'＝技能優先／'item'＝道具優先）；技能一律看 MP，不足就改用道具。
     // ★亂飛只用「一般」瞬間移動卷軸，絕不碰珍貴的「受祝福（祝瞬）」——祝瞬只留給「飛到指定座標」。
     const word = itemName || '瞬間移動卷軸';
-    const plain = items().filter((x) => word && x.n.includes(word) && !x.equipped && x.bless !== 0)[0];
+    // 一般瞬移（沒經驗／沒怪／定時／躲人…）照「瞬移方式」的勾選；危險判斷、黑名單指定的道具不受影響。
+    const generic = Number(skillId) === Number(cfg.tpSkill) && (itemName || '') === (cfg.tpItem || '');
+    const okSkill = !generic || cfg.tpUseSkill !== false, okItem = !generic || cfg.tpUseItem !== false;
+    if (generic && !okSkill && !okItem) {
+      if (Date.now() - (st.noTpWayAt || 0) > 60000) { st.noTpWayAt = Date.now(); log('⚠ 瞬移方式的「技能」「道具」都沒勾 → 不瞬移（' + why + '）'); }
+      return false;
+    }
+    if (!okSkill) skillId = 0;
+    const plain = okItem ? items().filter((x) => word && x.n.includes(word) && !x.equipped && x.bless !== 0)[0] : null;
+    if (!okItem && !(skillId && mpEnough())) {
+      if (Date.now() - (st.noTpMpAt || 0) > 30000) { st.noTpMpAt = Date.now(); log('⏳ 要瞬移（' + why + '），但 MP 不夠（<' + (cfg.skillMpPct || 0) + '%），道具沒勾 → 等 MP 回來'); }
+      return false;
+    }
     const skillReady = !!(skillId && mpEnough());
     const useSkill = by === 'skill' ? skillReady : !plain;   // 技能優先：MP 夠就用技能；道具優先：沒一般卷軸了才退用技能
     if (useSkill && skillId) { cast(skillId); log('瞬移（技能）：' + why + (by === 'item' ? '（沒一般卷軸，改用技能）' : '')); }
