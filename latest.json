@@ -1,9 +1,9 @@
 {
-  "ver": 22,
-  "notes": "第22版：伺服器維護中也會一直自動重新登入；新增選填「剛上線身上沒有寵物就先去領寵」。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v22/ya-ding-helper.exe",
-  "exe_sha": "f55ac1bb9070344aaaffc099556dc7a291904fe1e5e6be8240e564400bf1147a",
+  "ver": 23,
+  "notes": "第23版：被玩家變身可自動加入黑名單、可立刻瞬移。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v23/ya-ding-helper.exe",
+  "exe_sha": "a654c483326e74c0e33c9014d90758ff23e62a8de2557c0837532f1b31094f5e",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "4fd82c2da0492c865f12993e1029fd271cb9cb1626e8ccf1841295c5363e7a2f",
+  "js_sha": "ba34d198a5a977394f1722cb8fe641a40b2dce78954d8336431cee73d5eb5f2f",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
