@@ -1,9 +1,9 @@
 {
- "ver": 13,
- "notes": "第13版：修掉一直跳出的空白小視窗；危險判斷可用▲▼排順序、可選治癒技能、補血不用設間隔（自動抓最短冷卻）。",
- "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v13/ya-ding-helper.exe",
- "exe_sha": "e17f84307cb504feec566b99129c9ab7a1a76cf3b1eecc58b3c01b14cb163654",
+ "ver": 14,
+ "notes": "第14版：瞬移方式的「技能」「道具」前面可以打勾；只勾技能＝絕不花瞬移卷軸，MP 不夠就等 MP 回來。也修好治癒技能血滿還一直放。",
+ "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v14/ya-ding-helper.exe",
+ "exe_sha": "4f45966bb71b68e2a4c629cda991131db46a03ab4ff76138bdf9a714ee4608bc",
  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "c1a300c3bb1149ca7e95a3c103208bf157f3e1160be0bcf7370dc8fd82c98138",
+ "js_sha": "6265401bfdbdc75fe0281f4be540a0bbc69596a973116745b2a7c8e7ad943333",
  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
