@@ -277,7 +277,11 @@
       case 'buff.icon': noteBuffIcon(m); break;
       case 'obj.attack': noteMobHit(m.id, m.targetId); if (m.targetId && m.targetId === selfId()) onHit(m.id); else if (m.targetId && isMyPet(m.targetId)) onPetHit(m.id); break;
       case 'obj.attackMany': (m.hits || []).forEach((h) => noteMobHit(m.id, h.id)); if ((m.hits || []).some((h) => h.id === selfId())) onHit(m.id); else if ((m.hits || []).some((h) => isMyPet(h.id))) onPetHit(m.id); break;
-      case 'obj.hpPct': if (m.id !== undefined && m.pct !== undefined && isMyPet(m.id)) { if (!(st.petHp instanceof Map)) st.petHp = new Map(); st.petHp.set(m.id, m.pct); } break;
+      case 'obj.hpPct': if (m.id !== undefined && m.pct !== undefined && m.pct !== 255 && isMyPet(m.id)) {
+        if (!(st.petHp instanceof Map)) st.petHp = new Map();
+        const old = st.petHp.get(m.id); st.petHp.set(m.id, m.pct);
+        if (old !== undefined && m.pct < old) onPetHpDrop(m.id, old, m.pct);
+      } break;
       case 'obj.put': if (m.obj && m.obj.kind === 'item' && !st.ground.has(m.obj.id)) st.ground.set(m.obj.id, { at: Date.now(), tries: 0 }); break;
       case 'obj.remove': st.ground.delete(m.id); break;
       case 'obj.revive': if (m.id === selfId()) st.reviveAt = Date.now(); break;   // 復活由每秒檢查處理（才接得到「死亡後切換掛機點」）
@@ -372,10 +376,22 @@
       log('🐾 寵物「' + nm(e.obj.name) + '」改成攻擊姿態');
       return;
     }
+    // 寵物死掉記一筆（死前最後的血量），之後才查得出是怎麼死的
+    if (!st.petDeadSeen) st.petDeadSeen = new Set();
+    for (const e of pets) {
+      if (e.dead && !st.petDeadSeen.has(e.obj.id)) { st.petDeadSeen.add(e.obj.id); log('💀 寵物「' + nm(e.obj.name) + '」死了（最後記到的血量 ' + petHpOf(e) + '%）'); notify('寵物死了'); }
+      else if (!e.dead) st.petDeadSeen.delete(e.obj.id);
+    }
     if (st.busy) return;
     if (cfg.petHealOn && cfg.petHealSkill && now - (st.petHealAt || 0) > 3000) {
       const hurt = pets.find((e) => !e.dead && petHpOf(e) < cfg.petHealPct);
-      if (hurt) { st.petHealAt = now; castOnPet(cfg.petHealSkill, hurt); if (now - (st.petHealLog || 0) > 10000) { st.petHealLog = now; log('🐾 寵物血 ' + petHpOf(hurt) + '% → 補血'); } return; }
+      if (hurt && silenced()) { st.petHealAt = now; if (now - (st.petHealLog || 0) > 60000) { st.petHealLog = now; log('⚠ 寵物血 ' + petHpOf(hurt) + '%，但中了沉默不能補血'); } }
+      else if (hurt) {
+        st.petHealAt = now; castOnPet(cfg.petHealSkill, hurt);
+        const lowMp = st.maxMp && st.mp * 100 / st.maxMp < 10;
+        if (now - (st.petHealLog || 0) > (lowMp ? 60000 : 10000)) { st.petHealLog = now; log('🐾 寵物血 ' + petHpOf(hurt) + '% → 補血' + (lowMp ? '（MP 只剩 ' + st.mp + '，可能補不出來）' : '')); }
+        return;
+      }
     }
     if (cfg.petHasteOn && cfg.petHasteSkill && now - (st.petHasteAt || 0) > 8000) {
       const noH = pets.find((e) => !e.dead && !e.obj.haste);
@@ -408,6 +424,7 @@
         return;
       }
     }
+    st.petHitAt = Date.now();
     if (!cfg.on || !cfg.petFleeOn || st.busy) return;   // 寵物被打逃跑：照 petFleeOn，半自動一樣會做
     const e = W() && W().ents && W().ents.get(attackerId);
     if (!e || !e.obj || attackerId === selfId()) return;
@@ -419,7 +436,25 @@
     if (Date.now() - (st.petFleeAt || 0) < 8000) return;
     st.petFleeAt = Date.now();
     log('🐾 寵物被' + (isPc ? '玩家' : '怪') + '攻擊 → 瞬移');
-    randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '寵物被攻擊');
+    petFleeTp('寵物被攻擊');
+  }
+  // 寵物血變少，但沒收到「誰打牠」（怪的魔法、遠距離攻擊遊戲只送血條變化）→ 也當成被怪打
+  function onPetHpDrop(id, from, to) {
+    if (Date.now() - (st.petHitAt || 0) < 1500) return;          // 剛剛已經有「被打」訊息處理過了
+    if (!cfg.on || !cfg.petFleeOn || !cfg.petFleeMob || st.busy) return;
+    if (Date.now() - (st.petFleeAt || 0) < 8000) return;
+    st.petFleeAt = Date.now();
+    log('🐾 寵物血 ' + from + '% → ' + to + '%（被魔法或遠距離打到）→ 瞬移');
+    petFleeTp('寵物被攻擊（血量下降）');
+  }
+  // 寵物被打要瞬移：瞬移沒成功（這張地圖不能瞬移、沒卷軸、MP 不夠）要講出來，不然寵物會被打死還不知道為什麼
+  async function petFleeTp(why) {
+    let ok = false;
+    try { ok = await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, why); } catch (e) { ok = false; }
+    if (!ok && Date.now() - (st.petTpFailAt || 0) > 60000) {
+      st.petTpFailAt = Date.now();
+      log('⚠ 寵物被打要瞬移，但沒瞬移成功（這張地圖可能不能瞬移，或沒有瞬間移動卷軸／MP 不夠）→ 寵物可能會被打死');
+    }
   }
 
   // 說話卷軸：打開傳送書 → 拿到各村莊 NPC 傳送清單（村莊→NPC→id）
@@ -437,10 +472,23 @@
   function bookRowFor(groups, word) { return bookRows(groups).find((r) => bookRowName(r).includes(word)) || null; }
   function petStorageId(groups) { const r = bookRowFor(groups, '寵物保管'); return r ? r.id : 0; }
   // 走不到某個 NPC 時：用「說話卷軸」傳送書飛到名稱相符的點（說話卷軸是新手前 3 天的道具，過了就沒有）
-  async function flyBook(word) {
+  async function flyBook(word, opts) {
     if (!findItem('說話卷軸')) return false;
+    // sameVillage：只飛「現在這個村莊」裡的店（回村補給用）。傳送書第一個「雜貨商人」常常是別的村莊（例如奇岩），
+    // 飛過去買完還要走很遠回練功點，所以不在這個村莊的就不飛。
+    let vil = null;
+    if (opts && opts.sameVillage) {
+      vil = currentVillage();
+      if (!vil) { log('ℹ 不知道現在在哪個村莊，不用說話卷軸飛去找「' + word + '」（免得飛到別的村莊）'); return false; }
+    }
     const groups = await petBook();
-    const r = groups && bookRowFor(groups, word);
+    let r = null;
+    if (groups && vil) {
+      const vk = vnorm(vil.name);
+      const g = groups.find((x) => { const gn = vnorm(nm((x && (x.v || x.name)) || '')); return gn && (gn.includes(vk) || vk.includes(gn)); });
+      r = g ? ((g.rows || []).find((x) => !x.off && bookRowName(x).includes(word)) || null) : null;
+      if (!r) { log('ℹ 傳送書裡沒有「' + nm(vil.name) + '」的「' + word + '」，不飛去別的村莊'); return false; }
+    } else r = groups && bookRowFor(groups, word);
     if (!r) return false;
     log('🧭 走不到「' + word + '」→ 用說話卷軸飛到「' + bookRowName(r) + '」');
     send({ t: 'teleport.go', id: r.id });
@@ -1046,7 +1094,7 @@
     return out;
   }
   const npcNamed = (word) => ents().find((x) => x.obj && x.obj.kind === 'npc' && !x.dead && nm(x.obj.name).includes(word));
-  async function findNpc(word) {
+  async function findNpc(word, opts) {
     const w = W();
     let e = npcNamed(word);
     if (e) return e;
@@ -1071,7 +1119,7 @@
       }
     }
     // 看得到的走不到、也沒記住位置 → 用說話卷軸傳送書飛過去
-    if (await flyBook(word)) {
+    if (await flyBook(word, opts)) {
       const t0 = Date.now();
       while (Date.now() - t0 < 8000) { await sleep(500); e = npcNamed(word); if (e) return e; }
     }
@@ -1375,6 +1423,10 @@
         else await rememberSpot();
         await stopHunt();
         if (!(opts && opts.alreadyHome)) await goHome();
+        // 剛傳送到村莊，畫面上的 NPC 還沒載入完：最多等 6 秒，等看到 NPC 再找商人（不然會以為這裡沒商人）
+        for (let k = 0; k < 12; k++) { const me = selfEnt(); if (me && ents().some((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && cheb(e, me) <= 40)) break; await sleep(500); }
+        const v0 = currentVillage(), me0 = selfEnt();
+        log('🏠 回到' + (v0 ? '「' + nm(v0.name) + '」' : mapNm(W().mapId)) + (me0 ? '（' + me0.gx + ',' + me0.gy + '）' : ''));
       }
       rememberNpcs();
       // 依這個村莊記得的商店挑商人：缺什麼就去找有賣的，賣完、買完就不再多跑
@@ -1389,7 +1441,7 @@
           if (!cands.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
           const n0 = cands[0].n; done.add(n0); mustDone++;
           log('🛒 回村必去：「' + n0 + '」');
-          const npc = await findNpc(n0);
+          const npc = await findNpc(n0, { sameVillage: true });
           if (!npc) { log('⚠ 找不到「' + n0 + '」'); continue; }
           try { await walkNear(npc); for (const x of await trade(npc)) tried.add(x); }
           catch (e2) { if (st.dead || e2.message === ABORT) throw e2; log('⚠ ' + e2.message); closeShopUi(); }
@@ -1402,7 +1454,7 @@
         if (!pick) { if (!i) log('⚠ 這個村莊找不到可以買賣的商人（附近沒有名字有「商」的 NPC，也沒有記得的商店），只回村不買賣'); break; }
         done.add(pick.n);
         log('🛒 找「' + pick.n + '」：' + pick.why);
-        const npc = await findNpc(pick.n);
+        const npc = await findNpc(pick.n, { sameVillage: true });
         if (!npc) { log('⚠ 找不到商人「' + pick.n + '」，換下一個'); continue; }
         try {
           await walkNear(npc);
