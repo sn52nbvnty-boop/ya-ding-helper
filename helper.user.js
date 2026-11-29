@@ -1175,7 +1175,10 @@
     }
     const at = { map: pt.map, x: pt.x, y: pt.y };
     const blessed = items().find((x) => x.n.includes(cfg.backItem || '瞬間移動卷軸') && x.bless === 0 && !x.equipped);
-    if (cfg.backBy === 'walk' || (cfg.backBy !== 'skill' && !blessed && pt.gx !== undefined && W() && W().mapId === pt.mapId)) {
+    // ★要飛記憶座標（plain）或目標根本沒有格子座標 → 一定用飛的，不管「回練功點方式」是不是設成走路
+    //   （以前設成走路時，連「用祝福卷軸傳到記憶座標」也改成走路，結果「沒有記到格子座標，走不回去」）
+    const mustFly = !!plain || pt.gx === undefined;
+    if (!mustFly && (cfg.backBy === 'walk' || (cfg.backBy !== 'skill' && !blessed && W() && W().mapId === pt.mapId))) {
       if (pt.mapOnly && W() && W().mapId === pt.mapId) return;
       await walkBack(pt, label); return;
     }
