@@ -74,7 +74,7 @@
     // --- 被玩家攻擊 ---
     pvpOn: true,
     pvpPet: true,              // 玩家的寵物、召喚怪打我也算
-    pvpAction: 'tp',           // tp 瞬移／home 回村／mark 換地圖（記憶座標）
+    pvpAction: 'tp',           // tp 瞬移／home 回村／next 回村後換下一個掛機點／mark 換地圖（記憶座標）
     pvpMark: '',               // 換地圖用的記憶座標名稱
     pvpAfter: 'continue',      // continue 接著練／stop 停止練功
     pvpBackSec: 0,             // 回村後等幾秒自動回原練功點（0＝不回去）
@@ -339,7 +339,7 @@
         return;
       }
     }
-    if (!cfg.on || !cfg.pvpOn || (isPet && !cfg.pvpPet)) return;   // 被玩家攻擊逃跑：照 pvpOn，半自動一樣會做
+    if (!cfg.on || !pvpCfg().on || (isPet && !cfg.pvpPet)) return;   // 被玩家攻擊逃跑：照 pvpOn（或這個掛機點自己的設定），半自動一樣會做
     if (Date.now() - st.lastPvpAt < 8000) return;
     st.lastPvpAt = Date.now();
     log('⚠ 被玩家攻擊：' + nm(isPc ? e.obj.name : e.obj.master));
@@ -393,6 +393,21 @@
   }
   // 寵物被攻擊 → 瞬移（怪／玩家可分別勾）
   function onPetHit(attackerId) {
+    // 這張掛機地圖勾了「我的寵物被玩家打也算」→ 寵物被玩家（或玩家的寵物）打，照這張地圖的被玩家攻擊動作處理，不用寵物區的瞬移
+    const a0 = cfg.on && W() && W().ents && W().ents.get(attackerId);
+    if (a0 && a0.obj && attackerId !== selfId()) {
+      const byPc = a0.obj.kind === 'pc';
+      const byPet = a0.obj.kind === 'npc' && a0.obj.master && nm(a0.obj.master) !== selfName();
+      const P = pvpCfg();
+      if (P.on && P.petHit && (byPc || (byPet && cfg.pvpPet))) {
+        if (Date.now() - st.lastPvpAt >= 8000) {
+          st.lastPvpAt = Date.now();
+          log('⚠ 寵物被玩家攻擊：' + nm(byPc ? a0.obj.name : a0.obj.master) + '（照這張地圖的被玩家攻擊設定）');
+          escape();
+        }
+        return;
+      }
+    }
     if (!cfg.on || !cfg.petFleeOn || st.busy) return;   // 寵物被打逃跑：照 petFleeOn，半自動一樣會做
     const e = W() && W().ents && W().ents.get(attackerId);
     if (!e || !e.obj || attackerId === selfId()) return;
@@ -612,6 +627,7 @@
       if (!best || c < best.c) best = { sid: Number(sid), L, c };
     }
     if (!best) return false;
+    if (silenced()) { log('🤐 中了沉默，不放「' + best.L.name + '」，改用走的'); return false; }
     log('✨ 去' + (label || '練功點') + '：先放「' + best.L.name + '」傳過去再走（比直接走近）');
     const w0 = W(), me0 = selfEnt(), from = { mapId: w0.mapId, gx: me0.gx, gy: me0.gy };
     cast(best.sid);
@@ -1993,30 +2009,62 @@
     return false;
   }
 
+  // 被玩家攻擊要怎麼做：目前掛機點（掛機地圖表格那一列）有自己的設定就用它的，不然用「保命／防玩家」分頁的共用設定
+  //   列的 pvpMode：''／'global' 用共用、'own' 這裡自己設定、'off' 這裡被打不逃；pvpPetHit 我的寵物被玩家打也算
+  function pvpCfg() {
+    const cur = SL().length ? curEntry() : null;
+    if (cur && cur.pvpMode === 'off') return { on: false };
+    if (cur && cur.pvpMode === 'own') {
+      return { on: true, action: cur.pvpAction || 'tp', mark: String(cur.pvpMark || ''), after: cur.pvpAfter || 'continue', backSec: Number(cur.pvpBackSec) || 0, petHit: !!cur.pvpPetHit, from: '「' + entryLabel(cur) + '」自己的設定' };
+    }
+    return { on: !!cfg.pvpOn, action: cfg.pvpAction, mark: String(cfg.pvpMark || ''), after: cfg.pvpAfter, backSec: Number(cfg.pvpBackSec) || 0, petHit: false, from: '' };
+  }
   async function escape() {
     if (st.busy) return;
-    const a = cfg.pvpAction;
+    const P = pvpCfg();
+    if (!P.on) return;
+    let a = P.action;
+    if (a === 'next' && !SL().length) { log('ℹ 沒有設掛機地圖表格，「回村換掛機點」改成回村'); a = 'home'; }
+    if (P.from) log('🛡 照' + P.from + '處理');
     try {
       if (a === 'tp') {
         await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '躲避玩家');
-        if (cfg.pvpAfter === 'stop') { await stopHunt(); log('已停止練功'); }
+        if (P.after === 'stop') { await stopHunt(); log('已停止練功'); }
       } else if (a === 'home') {
         st.busy = '逃回村';
         const spot = spotHere();
         await stopHunt();
         await goHome();
         log('已逃回村');
-        if (cfg.pvpBackSec > 0 && spot) {
-          log('等 ' + cfg.pvpBackSec + ' 秒後回練功點');
-          await sleep(cfg.pvpBackSec * 1000);
+        if (P.backSec > 0 && spot) {
+          log('等 ' + P.backSec + ' 秒後回練功點');
+          await sleep(P.backSec * 1000);
           st.busy = '';
-          await supplyTrip('逃回村後順便補給', { spot: spot || st.spot, alreadyHome: true, resume: cfg.pvpAfter !== 'stop' });
+          if (!cfg.on) return;
+          await supplyTrip('逃回村後順便補給', { spot: spot || st.spot, alreadyHome: true, resume: P.after !== 'stop' });
         }
+      } else if (a === 'next') {
+        // 回村 → （等幾秒）→ 換到掛機地圖表格的下一個掛機點。不用瞬間移動卷軸，適合不能瞬移的地圖
+        st.busy = '逃回村';
+        const cur = curEntry();
+        await stopHunt();
+        await goHome();
+        log('已逃回村');
+        if (P.after === 'stop') { log('已停止練功'); return; }
+        if (P.backSec > 0) { log('等 ' + P.backSec + ' 秒後換掛機點'); await sleep(P.backSec * 1000); }
+        st.busy = '';
+        if (!cfg.on) return;
+        const nx = nextEntry(cur);
+        if (!nx) { log('⚠ 沒有其他可以去的掛機點，先留在村莊'); return; }
+        if (cur && nx.id === cur.id) log('ℹ 只有「' + entryLabel(cur) + '」能去，回原本的掛機點');
+        else log('🔁 被玩家攻擊，換到「' + entryLabel(nx) + '」');
+        await supplyTrip('被玩家攻擊，回村後換掛機點', { target: nx, alreadyHome: true, resume: true });
       } else if (a === 'mark') {
-        const b = st.bookmarks.find((x) => nm(x.name) === cfg.pvpMark.trim()) || st.bookmarks.find((x) => nm(x.name).includes(cfg.pvpMark.trim()));
-        if (!b) { log('❌ 找不到記憶座標「' + cfg.pvpMark + '」，改用瞬移'); await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '躲避玩家'); }
+        const mk = P.mark.trim();
+        const b = mk ? (st.bookmarks.find((x) => nm(x.name) === mk) || st.bookmarks.find((x) => nm(x.name).includes(mk))) : null;
+        if (!b) { log('❌ 找不到記憶座標「' + mk + '」，改用瞬移'); await randomTp(cfg.tpBy, cfg.tpItem, cfg.tpSkill, '躲避玩家'); }
         else { st.busy = '換地圖'; await goTo(b, '「' + nm(b.name) + '」'); log('已換到「' + nm(b.name) + '」'); }
-        if (cfg.pvpAfter === 'stop') { await stopHunt(); log('已停止練功'); }
+        if (P.after === 'stop') { await stopHunt(); log('已停止練功'); }
       }
     } catch (e) { log('❌ 逃跑失敗：' + e.message); notify('逃跑失敗：' + e.message); }
     finally { if (st.busy !== '回村補給') st.busy = ''; }
@@ -2409,7 +2457,7 @@
   // 中了沉默不能放任何魔法，一直放解毒術只會「施咒失敗」。兩種判斷：
   //   1. 遊戲送的 buff.icon（狀態圖示，有名字；名字有「沉默」、或技能 1007 沉默毒）＝最準，會給剩幾秒、解除時秒數 0
   //   2. 聊天框出現「在此狀態下無法使用魔法」＝備用，當成沉默 30 秒（之後再放魔法又出現就再延長）
-  function silenced() { return (st.silenceUntil || 0) > Date.now(); }
+  function silenced() { const on = (st.silenceUntil || 0) > Date.now(); if (!on) st.silWarned = false; return on; }
   function setSilence(until, src, why) {
     const was = silenced();
     st.silenceUntil = until; st.silenceSrc = src;
@@ -2422,13 +2470,29 @@
     if (!m.seconds) { if (silenced()) log('✅ 沉默解除了'); st.silenceUntil = 0; st.silenceSrc = ''; return; }
     setSilence(Date.now() + (m.seconds < 0 ? 3600 : Number(m.seconds)) * 1000, 'buff', '中了沉默（剩 ' + (m.seconds < 0 ? '?' : m.seconds) + ' 秒）');
   }
-  const seenChat = new WeakSet(); let chatPrimed = false;
+  // 遊戲每次都把聊天框整個重畫（元素全換新），所以不能用「元素有沒有看過」判斷新訊息：
+  // 記住上一次最後幾行的文字，這次只看接在它後面的才算新的。
+  // 只認「在此狀態下無法使用魔法」；「因魔力不足而無法使用魔法」是 MP 不夠，不是沉默。
+  let chatPrev = null;
   function scanChat() {
-    const els = document.querySelectorAll('.classic-open__chat-line');
-    if (!chatPrimed) { els.forEach((e) => seenChat.add(e)); chatPrimed = true; return; }   // 剛載入：舊訊息不算
-    for (let i = Math.max(0, els.length - 10); i < els.length; i++) {
-      const e = els[i]; if (seenChat.has(e)) continue; seenChat.add(e);
-      if (/無法使用魔法/.test(e.textContent || '') && st.silenceSrc !== 'buff') setSilence(Math.max(st.silenceUntil || 0, Date.now() + 30000), 'chat', '遊戲說「在此狀態下無法使用魔法」，當成中了沉默');
+    const all = [...document.querySelectorAll('.classic-open__chat-line')].map((e) => (e.textContent || '').trim());
+    if (!all.length) return;
+    const K = Math.min(8, all.length);
+    const tail = all.slice(-K);
+    let fresh = [];
+    if (chatPrev) {
+      const prev = chatPrev, n = prev.length;
+      let at = -1;
+      for (let i = all.length - n; i >= 0; i--) {   // 從後面找上一次的最後幾行在哪
+        let ok = true;
+        for (let k = 0; k < n; k++) if (all[i + k] !== prev[k]) { ok = false; break; }
+        if (ok) { at = i + n; break; }
+      }
+      if (at >= 0) fresh = all.slice(at);   // 找不到（洗版太快）就這次不算，免得把舊訊息當新的
+    }
+    chatPrev = tail;
+    if (fresh.some((t) => /在此狀態下無法使用魔法/.test(t)) && st.silenceSrc !== 'buff') {
+      setSilence(Math.max(st.silenceUntil || 0, Date.now() + 30000), 'chat', '遊戲說「在此狀態下無法使用魔法」，當成中了沉默');
     }
   }
   // 解毒術技能編號：有設就用設的，沒設就自動找角色會的技能裡名字含「解毒」的
@@ -2442,7 +2506,7 @@
     const sil = silenced();
     if (!isPoisoned() && !(sil && cfg.silenceItem)) { st.cureTries = 0; return false; }   // 中沉默（卡司特的毒）也算要解
     if (sil && !cfg.silenceItem) {
-      if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('🤐 中了沉默，不放解毒術（沒勾「中沉默改用解毒藥水」，所以也不喝）'); }
+      if (!st.silWarned) { st.silWarned = true; log('🤐 中了沉默，不放解毒術（沒勾「中沉默改用解毒藥水」，所以也不喝）'); }
       return false;
     }
     if (Date.now() - (st.cureAt || 0) < 4000) return false;
@@ -2466,7 +2530,8 @@
         return done();
       }
     }
-    if (sil) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中了沉默，但身上沒有解毒藥水（' + cfg.cureItems + '）'); } return false; }
+    // 身上沒有解毒道具：只提醒一次（這次沉默結束前不再講），不會為了它回村，等沉默自己退掉
+    if (sil) { if (!st.silWarned) { st.silWarned = true; log('ℹ 中了沉默，身上沒有解毒藥水（' + cfg.cureItems + '）→ 不處理，等沉默自己退掉（不會為了它回村）'); } return false; }
     if (sk) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，MP 不夠放解毒術，也沒有解毒藥水'); } return false; }
     if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，但沒有解毒術也沒有解毒藥水'); }
     return false;
@@ -2928,7 +2993,7 @@
 <section><h4>🛡 被玩家攻擊</h4>
 <label><input type="checkbox" data-k="pvpOn">開啟</label>
 <label><input type="checkbox" data-k="pvpPet">玩家的寵物／召喚怪打我也算</label>
-<label>動作 <select data-k="pvpAction"><option value="tp">瞬移</option><option value="home">回村</option><option value="mark">換地圖（記憶座標）</option></select></label>
+<label>動作 <select data-k="pvpAction"><option value="tp">瞬移</option><option value="home">回村</option><option value="next">回村後換下一個掛機點</option><option value="mark">換地圖（記憶座標）</option></select></label>
 <label>記憶座標名稱 <input type="text" data-k="pvpMark" placeholder="選「換地圖」時用"></label>
 <label>之後 <select data-k="pvpAfter"><option value="continue">繼續練功</option><option value="stop">停止練功</option></select></label>
 <label>回村後等 <input type="number" data-k="pvpBackSec"> 秒再回練功點（0＝不回去）</label></section>
