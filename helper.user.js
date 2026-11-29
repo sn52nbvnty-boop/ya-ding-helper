@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.5';
+  const VERSION = '2.14.0';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -645,10 +645,46 @@
     const dests = readTeleDests();
     closeShopUi();
     if (!dests.length) return null;
+    if (dests.some((d) => vnorm(d.name) === vnorm(vname))) { log('⚠ 傳送師清單裡有「' + vname + '」自己，村莊名稱可能讀錯，不記'); return null; }
     const V = villages(), w = W();
     V[vnorm(vname)] = { name: vname, mapId: w.mapId, gx: npc.gx, gy: npc.gy, tele: nm(npc.obj.name), dests, at: Date.now() };
     villagesSave(V);
     return V[vnorm(vname)];
+  }
+  // 傳送師所在的村莊名稱：左下角村名 → 80 格內記過的村莊 → 用傳送師名字當代號
+  function teleVillageName(npc) {
+    const lab = villageLabel(); if (lab) return lab;
+    const w = W(); let best = null, bd = 81;
+    for (const v of Object.values(villages())) if (w && v.mapId === w.mapId) { const d = cheb(v, npc); if (d < bd) { bd = d; best = v; } }
+    return best ? best.name : '傳送師' + nm(npc.obj ? npc.obj.name : npc.name) + '附近';
+  }
+  // 不管是你自己點、還是輔助點，只要打開了傳送師的「傳送清單」→ 記下這個村莊能去哪、多少錢（有變才記、才寫紀錄）
+  function noteTeleList(talk) {
+    try {
+      if (!talk || !talk.name || !/傳送師/.test(talk.name)) return;
+      const dests = readTeleDests(); if (!dests.length) return;
+      const w = W(); if (!w || talk.gx === undefined) return;
+      const vname = teleVillageName({ gx: talk.gx, gy: talk.gy, name: talk.name });
+      if (dests.some((d) => vnorm(d.name) === vnorm(vname))) return;   // 清單裡有自己 → 畫面是舊的或村名讀錯，不記
+      const V = villages(), k = vnorm(vname), old = V[k];
+      const sig = (L) => JSON.stringify((L || []).map((d) => [d.name, d.price, d.act]));
+      if (old && sig(old.dests) === sig(dests) && old.tele === talk.name) return;
+      V[k] = { name: vname, mapId: w.mapId, gx: talk.gx, gy: talk.gy, tele: talk.name, dests, at: Date.now() };
+      villagesSave(V);
+      log('📖 記下「' + vname + '」傳送師「' + talk.name + '」的價格：' + dests.map((d) => d.name + ' ' + d.price).join('、'));
+    } catch (e) { /* 忽略 */ }
+  }
+  // 這裡的傳送師還沒記過 → 走過去看一次清單（只看不坐，不花錢）
+  async function learnTeleHere() {
+    const me = selfEnt(); if (!me) return null;
+    const tele = ents().filter((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && !e.dead && /傳送師/.test(nm(e.obj.name)) && !/村傳送師/.test(nm(e.obj.name)) && cheb(e, me) <= 40)
+      .sort((a, b) => cheb(a, me) - cheb(b, me))[0];
+    if (!tele) return null;
+    const vname = teleVillageName(tele);
+    try { await walkNear(tele); } catch (e) { if (e.message === ABORT) throw e; }
+    const v = await learnTeleporter(tele, vname);
+    if (v) log('📖 記下「' + vname + '」傳送師「' + v.tele + '」：' + v.dests.map((d) => d.name + ' ' + d.price).join('、'));
+    return v;
   }
   // 從某個村莊坐傳送師到別的村莊：找最便宜的轉乘路線（只走「teleport 村莊」這種，地監那種不算）
   function villageRoute(fromName, toName) {
@@ -753,21 +789,26 @@
   // ★回練功點前：如果坐傳送師到別的村莊比較近，就先坐過去（錢不夠就不坐）
   async function villageHop(sp, label) {
     if (!sp || sp.mapId === undefined) return false;
-    // ★省錢：從這裡走得到就一律走路，不坐傳送師；走不到（例如在島上）才坐，而且挑最便宜的
-    if (costFromHere(sp) !== Infinity) return false;
-    const cur = currentVillage(); if (!cur) return false;
+    // ★近的（150 格內）直接走；遠的：坐傳送師到離掛機點最近的村莊再走（要少走 150 格以上才坐；差不多近就挑便宜的）
+    const here = costFromHere(sp);
+    if (here !== Infinity && here <= 150) return false;
+    let cur = currentVillage();
+    if (!cur) cur = await learnTeleHere();
+    if (!cur) return false;
     let best = null;
     for (const v of Object.values(villages())) {
-      const reach = v.mapId === sp.mapId || !!walkPath(v.mapId, sp.mapId);
-      if (!reach || vnorm(v.name) === vnorm(cur.name)) continue;
+      if (vnorm(v.name) === vnorm(cur.name)) continue;
+      const c = costFrom(v, sp); if (c === Infinity) continue;
+      if (here !== Infinity && c + 150 > here) continue;
       const r = villageRoute(cur.name, v.name); if (!r || !r.length) continue;
       const fee = r.reduce((a, x) => a + (x.price || 0), 0);
-      if (!best || fee < best.fee) best = { v, route: r, fee };
+      const score = c + fee / 10;
+      if (!best || score < best.score) best = { v, route: r, fee, score, c };
     }
     if (!best) return false;
     const route = best.route, fee = best.fee, b = best;
-    if (goldNow() < fee + 50) { log('💸 走路到不了' + (label || '練功點') + '，要坐傳送師去「' + b.v.name + '」（' + fee + ' 元），但錢不夠'); return false; }
-    log('🧙 走路到不了' + (label || '練功點') + '，坐最便宜的傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元）');
+    if (goldNow() < fee + 50) { log('💸 要坐傳送師去「' + b.v.name + '」（' + fee + ' 元）比較近，但錢不夠，改用走的'); return false; }
+    log('🧙 去' + (label || '練功點') + '：坐傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元），從「' + b.v.name + '」走過去比較近' + (here !== Infinity ? '（少走約 ' + (here - b.c) + ' 格）' : ''));
     await rideRoute(route);
     return true;
   }
@@ -816,12 +857,13 @@
     const near = (w0, me0) => ks.filter((k) => w0 && me0 && k.mapId === w0.mapId).sort((a, b) => cheb(me0, a) - cheb(me0, b))[0];
     const here = near(w, me);
     if (here && cheb(me, here) <= 150) return await walkTo(here);
-    let cur = currentVillage();
-    if (!cur) { log('🐾 先用回家卷軸回村（免費）'); await goHome(); cur = currentVillage(); }
-    // ★省錢：同一張地圖上有保管處就走路過去（不是每個村莊都有，就走去最近有的那個）
+    st.keeperFrom = '';
+    let cur = currentVillage() || await learnTeleHere();
+    if (!cur) { log('🐾 先用回家卷軸回村（免費）'); await goHome(); cur = currentVillage() || await learnTeleHere(); }
     const here2 = near(W(), selfEnt());
-    if (here2) return await walkTo(here2);
-    if (!cur) return null;
+    if (here2 && cheb(selfEnt(), here2) <= 150) return await walkTo(here2);
+    // ★遠的不走路：坐最便宜的傳送師去有寵物保管處的村莊，領完再坐回來（例：古魯丁→燃柳村 385 元→領寵→傳回古魯丁）
+    if (!cur) { if (here2) return await walkTo(here2); return null; }
     let best = null;
     for (const k of ks) {
       if (!k.vil) continue;
@@ -829,10 +871,14 @@
       const fee = r.reduce((a, x) => a + (x.price || 0), 0);
       if (!best || fee < best.fee) best = { k, r, fee };
     }
-    if (!best) return null;
-    if (goldNow() < best.fee + 200) { log('💸 去「' + best.k.vil.name + '」領寵要坐傳送師 ' + best.fee + ' 元，錢不夠'); return null; }
-    log('🐾 坐傳送師去「' + best.k.vil.name + '」的寵物保管處（' + best.fee + ' 元）');
+    if (!best) { if (here2) return await walkTo(here2); return null; }
+    if (goldNow() < best.fee * 2 + 200) {
+      if (here2) { log('💸 坐傳送師來回要 ' + best.fee * 2 + ' 元，錢不夠 → 改用走的'); return await walkTo(here2); }
+      log('💸 去「' + best.k.vil.name + '」領寵要坐傳送師 ' + best.fee + ' 元，錢不夠'); return null;
+    }
+    log('🐾 坐最便宜的傳送師去「' + best.k.vil.name + '」的寵物保管處（' + best.fee + ' 元），領完再傳回「' + cur.name + '」');
     await rideRoute(best.r);
+    st.keeperFrom = cur.name;
     return await findNpc(best.k.n);
   }
   // 一鍵建檔（村莊）：用說話卷軸飛到每個村莊的傳送師、雜貨商、武器商，記下傳送目的地和商店賣什麼。
@@ -888,6 +934,22 @@
     finally { st.busy = ''; st.surveyStop = false; closeShopUi(); }
   }
 
+  // 坐傳送師來領寵的 → 坐傳送師回出發的村莊（這個村莊的傳送師沒記過就先看一次清單）
+  async function keeperReturn() {
+    const from = st.keeperFrom; st.keeperFrom = '';
+    if (!from) return;
+    try {
+      let here = currentVillage();
+      if (!here || !(here.dests || []).length) here = (await learnTeleHere()) || here;
+      if (!here || vnorm(here.name) === vnorm(from)) return;
+      const r = villageRoute(here.name, from);
+      if (!r || !r.length) { log('⚠ 「' + here.name + '」的傳送師回不了「' + from + '」，改從這裡走'); return; }
+      const fee = r.reduce((a, x) => a + (x.price || 0), 0);
+      if (goldNow() < fee) { log('💸 坐傳送師回「' + from + '」要 ' + fee + ' 元，錢不夠，改從這裡走'); return; }
+      log('🧙 領完寵 → 坐傳送師回「' + from + '」（' + fee + ' 元）');
+      await rideRoute(r);
+    } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師回「' + from + '」失敗（' + e.message + '），改從這裡走'); }
+  }
   // 自動領寵：說話卷軸飛到寵物保管處 → 走到 NPC → 打開寵物倉庫 → 全部領回
   async function retrievePets(why, o) {
     const inline = !!(o && o.inline);   // inline＝補給途中順便領（不另外回練功點，由補給流程接著走）
@@ -922,6 +984,7 @@
       // 領出來的寵物一律改「攻擊姿態」（不然會停在休息不動）
       for (const e of myPets()) { send({ t: 'npc.action', id: e.obj.id, action: 'aggressive' }); if (st.petAggro) st.petAggro.add(e.obj.id); await sleep(600); }
       log('🐾 領寵完成：領了 ' + afford + ' 隻，已改成攻擊姿態');
+      await keeperReturn();
       if (inline) return true;
       // 回練功點
       try {
@@ -2349,6 +2412,7 @@
       else st.talk = { id: m.id, name: e ? nm(e.obj.name) : '', gx: e ? e.gx : undefined, gy: e ? e.gy : undefined, actions: [], at: now };
     } else if (m.t === 'npc.action' && st.talk && st.talk.id === m.id && !['buy', 'sell', 'none'].includes(m.action)) {
       st.talk.actions.push(m.action); st.talk.at = now;
+      if (m.action === 'teleportURL') { const t0 = st.talk; setTimeout(() => noteTeleList(t0), 1300); }
       if (/^teleport/i.test(m.action) && m.action !== 'teleportURL') st.pendingTp = { kind: 'npc', at: now, step: talkStep() };
     } else if (m.t === 'teleport.go') {
       // 說話卷軸（傳送書）飛的：不是跟 NPC 傳送，別記成「某 NPC 可以傳到這裡」
