@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.4';
+  const VERSION = '2.13.5';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2741,8 +2741,20 @@
     for (const r of rows) {
       const mp = r.stat === 'mp';
       const cur = mp ? st.mp : st.hp, max = mp ? st.maxMp : st.maxHp;
-      if (!max || cur * 100 / max >= r.pct) continue;
       const key = r.stat + '|' + r.pct + '|' + r.item;
+      const homeRow = /傳送回家/.test(r.item);
+      if (!st.homeLatch) st.homeLatch = new Map();
+      if (!max || cur * 100 / max >= r.pct) { st.homeLatch.delete(key); continue; }   // 血回來了 → 下次低血才會再按
+      if (st.dead) continue;
+      // ★傳送回家的卷軸只按一次：回到村莊血還是低，不要每隔幾秒又按（以前會一直按到卷軸用光）。
+      //   按了 12 秒還在原地（沒傳送成功）才再按；血回到這條的 % 以上才重新算。
+      if (homeRow) {
+        const L = st.homeLatch.get(key), me = selfEnt(), w = W();
+        if (L) {
+          const moved = !w || !me || w.mapId !== L.mapId || cheb(me, L) > 20;
+          if (moved || Date.now() - L.at < 12000) continue;
+        }
+      }
       if (Date.now() - (st.dangerAt.get(key) || 0) < Math.max(0.5, r.sec || 2) * 1000) continue;
       const tp = /瞬間移動|傳送回家/.test(r.item);
       if (tp && (st.busy || noMove)) continue;
@@ -2756,6 +2768,7 @@
       if (/瞬間移動/.test(r.item)) { st.lastTpAt = 0; randomTp('item', r.item, 0, what); }
       else {
         useItem(it);
+        if (homeRow) { const me = selfEnt(), w = W(); st.homeLatch.set(key, { at: Date.now(), mapId: w ? w.mapId : -1, gx: me ? me.gx : 0, gy: me ? me.gy : 0 }); }
         if (tp || Date.now() - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = Date.now(); log('⚠ ' + what + ' → 用「' + it.n + '」'); }
       }
       return true;
