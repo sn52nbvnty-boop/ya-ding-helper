@@ -1,8 +1,8 @@
 {
-  "ver": 25,
-  "notes": "第25版：新增「自動登入」分頁（選角色、登入後開哪個模式）。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v25/ya-ding-helper.exe",
-  "exe_sha": "f5bd1ec4c79298c42337cd2732cb9cc16ac6cbec4e0ca14d325f3be133f61804",
+  "ver": 26,
+  "notes": "第26版：自動登入可選模式與登入後去哪；掛機地圖新增「上一次的練功地點」。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v26/ya-ding-helper.exe",
+  "exe_sha": "a7aaa3557c86d2e108b784fd9092e6191d2b93a154918fa1f5d45f02226c9fe9",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
   "js_sha": "9c9aa55f11e7103cd03f77340cbff4fa784bc2c425052047ac8c9203346c788f",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
