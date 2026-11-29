@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.0';
+  const VERSION = '2.13.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2524,7 +2524,9 @@
       if (sk) {
         // 2.12.2 修：以前走排隊佇列，佇列塞一長串，血滿了還一直放、MP 放到乾。
         //   現在：直接送、一次只送一發；送完等結果（MP 有沒有扣）再決定下一發；MP 不夠或連續沒效就停一陣子、改用下一條。
-        if (mp || !mpEnough() || st.mp < (st.healSkillCost || 5)) continue;
+        // 每一條治癒技能自己設「MP 低於幾 % 不放」（沒設＝20%）；也要夠這招的 MP
+        const mpMin = r.mpPct !== undefined && r.mpPct !== null ? Number(r.mpPct) : 20;
+        if (mp || !st.maxMp || st.mp * 100 / st.maxMp < mpMin || st.mp < (st.healSkillCost || 5)) continue;
         if (now < (st.healSkillPause || 0)) continue;
         if (st.skPend || now < (st.healSkillNext || 0)) return;
         const me = selfEnt(); if (!me || !me.obj) return;
