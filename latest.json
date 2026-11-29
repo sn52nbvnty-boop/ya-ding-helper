@@ -1,9 +1,9 @@
 {
- "ver": 16,
- "notes": "第16版：掛機地圖每一列的「設定」裡可以單獨設定被玩家攻擊怎麼處理，新增「回村後換下一個掛機點」（不能用瞬移卷軸的地圖用）；中了沉默（卡司特的毒）不再一直放解毒術，改喝解毒藥水。",
- "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v16/ya-ding-helper.exe",
- "exe_sha": "da58603b7b481d20a08d45c6335c4df981f41f598ab4e080649c9434badc9622",
+ "ver": 17,
+ "notes": "第17版：掛機地圖「設定」的被玩家攻擊真正生效（回村後換下一個掛機點、我的寵物被玩家打也算）；修正沒中沉默卻一直顯示「中了沉默」。",
+ "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v17/ya-ding-helper.exe",
+ "exe_sha": "5f795f0b17100af0ad766eeca2ca9736a288c2a3fa02ee35e526158f34a34569",
  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "a237310c23299c92f7af6d21d4e64eb5cd7ac261b2958fe0de927bd9ddaec945",
+ "js_sha": "2cf46d99023164bc1a2cfc2f82ef52f161754a253d01e24184929e339a416307",
  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
