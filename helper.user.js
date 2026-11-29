@@ -71,6 +71,11 @@
     cureSkill: 0,              // 解毒術技能編號（0＝不用技能，只用道具）
     cureItems: '解毒藥水,安特的樹枝,解毒劑',   // 解毒道具（逗號分隔，依序找）
     silenceItem: true,         // 中了沉默（卡司特的毒）→ 不放解毒術，強制改用解毒道具
+    // --- 自動回魔：HP 高於 convHpPct%、MP 低於 convMpPct% → 放魂體轉換／心靈轉換 ---
+    convOn: false,
+    convSkill: 'soul',         // soul 魂體轉換／mind 心靈轉換
+    convHpPct: 70,
+    convMpPct: 30,
     // --- 被玩家攻擊 ---
     pvpOn: true,
     pvpPet: true,              // 玩家的寵物、召喚怪打我也算
@@ -2800,6 +2805,42 @@
     return false;
   }
 
+  // 回魔技能編號：從角色會的技能裡找名字（魂體轉換／心靈轉換），找不到就用內建編號試
+  function convSkillId() {
+    const want = cfg.convSkill === 'mind' ? '心靈轉換' : '魂體轉換';
+    for (const id of (st.skills || [])) if ((skillLabel(id) || '') === want) return id;
+    if (st.skills && st.skills.size) return 0;   // 讀得到技能清單卻沒有 → 角色不會
+    return want === '心靈轉換' ? 130 : 146;
+  }
+  // HP 高於幾 %、MP 低於幾 % → 放魂體轉換／心靈轉換（補 MP）
+  function convCheck() {
+    if (!cfg.convOn || st.dead || !st.maxHp || !st.maxMp || !W() || !selfEnt()) return false;
+    if (st.hp * 100 / st.maxHp <= (cfg.convHpPct || 0)) return false;
+    if (st.mp * 100 / st.maxMp >= (cfg.convMpPct || 0)) { st.convFails = 0; return false; }
+    if (silenced()) return false;
+    const now = Date.now();
+    if ((st.convPauseUntil || 0) > now) return false;
+    const pd = st.convPend;
+    if (pd) {
+      if (now - pd.at < 1500) return false;
+      st.convPend = null;
+      if (st.mp > pd.mp) st.convFails = 0;
+      else if ((st.convFails = (st.convFails || 0) + 1) >= 2) {
+        st.convFails = 0; st.convPauseUntil = now + 20000;
+        log('⚠ 回魔技能連續沒效果（沒學會／冷卻中／施咒失敗）→ 停 20 秒');
+        return false;
+      }
+    }
+    if (now - (st.convAt || 0) < 2500) return false;
+    const sk = convSkillId();
+    const name = cfg.convSkill === 'mind' ? '心靈轉換' : '魂體轉換';
+    if (!sk) { if (now - (st.convMissAt || 0) > 60000) { st.convMissAt = now; log('⚠ 要回魔，但角色不會「' + name + '」'); } return false; }
+    st.convAt = now; st.convPend = { at: now, mp: st.mp };
+    const me = selfEnt(); if (me && me.obj) castOnPet(sk, me); else cast(sk);
+    if (now - (st.convLogAt || 0) > 10000) { st.convLogAt = now; log('🔄 HP ' + st.hp + '/' + st.maxHp + '、MP ' + st.mp + '/' + st.maxMp + ' → ' + name); }
+    return true;
+  }
+
   // ======================= 危險判斷、就地補貨、自動開 ATS =======================
   // 補血用的那幾列（HP、不是瞬移／回村道具）
   const HEAL_SKILL_RE = /（技能(\d+)）$/;   // 危險判斷選了治癒技能：存成「✨初級治癒術（技能1）」
@@ -3109,6 +3150,7 @@
     if (!st.busy) { try { dangerCheck(true); } catch (e) { /* 忽略 */ } }
     try { scanChat(); } catch (e) { /* 忽略 */ }    // 聊天框「無法使用魔法」→ 沉默
     try { cureCheck(); } catch (e) { /* 忽略 */ }   // 保命＋自動解毒（各模式、ATS 開不開都做）
+    try { convCheck(); } catch (e) { /* 忽略 */ }   // HP 夠、MP 不夠 → 魂體轉換／心靈轉換
     if (!cfg.on) return;
     // 半自動：只喝水、整理背包；買賣等你自己打開商店
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
