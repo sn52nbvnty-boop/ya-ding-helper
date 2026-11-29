@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.12.1';
+  const VERSION = '2.12.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -2490,6 +2490,16 @@
       if (cnt < pd.count) st.potGap = Math.max(650, (st.potGap || 750) - 15);       // 有吃到 → 縮短一點
       else { st.potGap = Math.min(1500, (st.potGap || 750) + 40); st.potNext = now; }   // 被擋 → 拉長、馬上再補
     }
+    const kp = st.skPend;
+    if (kp && now - kp.at >= 1000) {   // 技能放出去 1 秒後看結果
+      st.skPend = null;
+      const used = kp.mp - st.mp;
+      if (used > 0 || st.hp > kp.hp) { st.healSkillFails = 0; if (used > 0) st.healSkillCost = used; }
+      else if ((st.healSkillFails = (st.healSkillFails || 0) + 1) >= 2) {
+        st.healSkillFails = 0; st.healSkillPause = now + 20000;
+        log('⚠ 治癒技能連續沒放出來（MP 不夠或施咒失敗）→ 停 20 秒，先用下一條');
+      }
+    }
     for (const r of dangerRows()) {
       if (/瞬間移動|傳送回家/.test(r.item)) continue;
       const mp = r.stat === 'mp';
@@ -2498,11 +2508,16 @@
       const what = (mp ? 'MP ' : 'HP ') + cur + '/' + max + ' 低於 ' + r.pct + '%';
       const sk = HEAL_SKILL_RE.exec(r.item);
       if (sk) {
-        if (mp || !mpEnough()) continue;                     // MP 不夠 → 換下一條（例如藥水）
-        if (now < (st.healSkillNext || 0)) return;
-        const me = selfEnt(); if (!me.obj) return;
-        castOnPet(Number(sk[1]), me);                          // 對自己放（跟遊戲點自己一樣：targetId＋座標）
-        st.healSkillNext = now + 1000; st.healSentAt = now;
+        // 2.12.2 修：以前走排隊佇列，佇列塞一長串，血滿了還一直放、MP 放到乾。
+        //   現在：直接送、一次只送一發；送完等結果（MP 有沒有扣）再決定下一發；MP 不夠或連續沒效就停一陣子、改用下一條。
+        if (mp || !mpEnough() || st.mp < (st.healSkillCost || 5)) continue;
+        if (now < (st.healSkillPause || 0)) continue;
+        if (st.skPend || now < (st.healSkillNext || 0)) return;
+        const me = selfEnt(); if (!me || !me.obj) return;
+        let at = null; try { at = W().map.toWorld(me.gx, me.gy); } catch (x) { /* 忽略 */ }
+        try { net.send(Object.assign({ t: 'skill.cast', skillId: Number(sk[1]), targetId: me.obj.id }, at ? { x: at.x, y: at.y } : {})); } catch (e) { return; }
+        st.skPend = { mp: st.mp, hp: st.hp, at: now };
+        st.healSkillNext = now + 1500; st.healSentAt = now;
         if (now - (st.dangerLogAt || 0) > 10000) { st.dangerLogAt = now; log('⚠ ' + what + ' → 放「' + r.item.replace(/^✨/, '') + '」'); }
         return;
       }
