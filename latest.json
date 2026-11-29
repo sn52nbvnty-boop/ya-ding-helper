@@ -1,9 +1,9 @@
 {
- "ver": 15,
- "notes": "第15版：危險判斷裡的治癒技能，可以設「MP 低於幾 % 不放」（預設 20%），MP 不夠就改用下一條，不會再把 MP 放乾。",
- "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v15/ya-ding-helper.exe",
- "exe_sha": "62d2117acb731376643a4980233faaf6cea181b41c6914b91fa2e656b86f529e",
+ "ver": 16,
+ "notes": "第16版：掛機地圖每一列的「設定」裡可以單獨設定被玩家攻擊怎麼處理，新增「回村後換下一個掛機點」（不能用瞬移卷軸的地圖用）；中了沉默（卡司特的毒）不再一直放解毒術，改喝解毒藥水。",
+ "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v16/ya-ding-helper.exe",
+ "exe_sha": "da58603b7b481d20a08d45c6335c4df981f41f598ab4e080649c9434badc9622",
  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "cade89e17cfe749bea521746c287bfc6d55d694743b7a6879ce95668e7dc1d46",
+ "js_sha": "a237310c23299c92f7af6d21d4e64eb5cd7ac261b2958fe0de927bd9ddaec945",
  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
