@@ -1,8 +1,8 @@
 {
-  "ver": 24,
-  "notes": "第24版：寵物卡地圖自動瞬移、保命卷軸不排隊、回魔可連續放。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v24/ya-ding-helper.exe",
-  "exe_sha": "2705c23c089fb4b2354c8206c7461b2aa86bad387b7f36e5aa8934fa76f8d3a0",
+  "ver": 25,
+  "notes": "第25版：新增「自動登入」分頁（選角色、登入後開哪個模式）。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v25/ya-ding-helper.exe",
+  "exe_sha": "f5bd1ec4c79298c42337cd2732cb9cc16ac6cbec4e0ca14d325f3be133f61804",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
   "js_sha": "00f8ffa73c1d9d049df41a92d4634b7fb1ea90f5f6b0f7aa03c5cde8044f93ae",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
