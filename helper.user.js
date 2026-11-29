@@ -76,6 +76,11 @@
     convSkill: 'soul',         // soul 魂體轉換／mind 心靈轉換
     convHpPct: 70,
     convMpPct: 30,
+    // --- 變身固定：被別人亂變身 → 用變形卷軸變回指定的樣子（'' ＝原樣）---
+    polyOn: false,
+    polyTarget: '',            // '' 原樣／其他＝變身代號（POLY_LIST 的第一欄）
+    polyItem: 'both',          // both 先用刻印的再用一般的／seal 只用刻印／plain 只用一般
+    wpnReequip: false,         // 被變身拆掉的武器，變回來後自動裝回去
     // --- 被玩家攻擊 ---
     pvpOn: true,
     pvpPet: true,              // 玩家的寵物、召喚怪打我也算
@@ -2841,6 +2846,89 @@
     return true;
   }
 
+  // ======================= 變身固定、武器裝回 =======================
+  // 變身清單（2026-11-29 從遊戲的變身選單讀出來的）：[代號, 名稱, 幾等才能變]
+  const POLY_LIST = [["milkcow", "乳牛", 1], ["deer", "鹿", 1], ["wild boar", "野豬", 1], ["orc", "妖魔", 1], ["bow orc", "妖魔弓箭手", 1], ["goblin", "哥布林", 1], ["kobolds", "地靈", 1], ["dwarf", "侏儒", 1], ["orc fighter", "妖魔鬥士", 1], ["werewolf", "狼人", 1], ["stone golem", "高崙石頭怪", 1], ["floating eye", "漂浮之眼", 1], ["beagle", "小獵犬", 1], ["giant ant", "巨蟻", 1], ["giant ant soldier", "巨大兵蟻", 1], ["gandi orc", "甘地妖魔", 10], ["rova orc", "羅孚妖魔", 10], ["atuba orc", "阿吐巴妖魔", 10], ["dudamara orc", "都達瑪拉妖魔", 10], ["neruga orc", "那魯加妖魔", 10], ["skeleton polymorph", "骷髏", 10], ["skeleton pike polymorph", "骷髏槍兵", 10], ["skeleton archer polymor", "骷髏弓箭手", 10], ["skeleton axeman polymor", "骷髏斧手", 10], ["shelob", "夏洛伯", 10], ["zombie", "人形僵屍", 10], ["ghoul", "食屍鬼", 10], ["spartoi polymorph", "史巴托", 10], ["lycanthrope", "萊肯", 10], ["ungoliant", "楊果里恩", 10], ["ghast", "卡司特", 10], ["bugbear", "食人妖精", 10], ["cerberus", "地獄犬", 15], ["scorpion", "毒蠍", 15], ["ogre", "歐吉", 15], ["troll", "多羅", 15], ["elder", "長者", 15], ["king bugbear", "食人妖精王", 15], ["orc scout polymorph", "妖魔巡守", 15], ["cyclops", "獨眼巨人", 40], ["griffon", "格利芬", 40], ["cockatrice", "亞力安", 40], ["ettin", "阿魯巴", 40], ["succubus morph", "思克巴", 40], ["dark elder", "黑長者", 45], ["necromancer3", "馬庫爾（水）", 45], ["necromancer4", "西瑪（風）", 45], ["necromancer1", "巴士瑟（地）", 45], ["necromancer2", "卡士伯（火）", 45], ["baphomet", "巴風特", 50], ["beleth", "巴列斯", 50], ["black knight chief morp", "克特", 51], ["fire bowman morph", "火焰弓箭手", 51], ["demon", "惡魔", 51], ["death knight", "死亡騎士", 52], ["dark elf polymorph", "黑暗精靈", 52]];
+  function polyInfo(a) { return POLY_LIST.find((p) => p[0] === a) || null; }
+  function polyName(a) { if (!a) return '原樣'; const p = polyInfo(a); return p ? p[1] : a; }
+  function lsGet(k, d) { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v === null ? d : v; } catch (e) { return d; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 忽略 */ } }
+  // 外觀編號對照：變身代號 → 外觀（自己變過一次就記住）；原樣的外觀每個角色各記各的
+  function polyGfxMap() { return lsGet('ydHelper.polyGfx', {}); }
+  function baseGfxMap() { return lsGet('ydHelper.baseGfx', {}); }
+  function polyScroll() {
+    const seal = items().find((x) => x.n === '變形卷軸(刻印)' && !x.equipped);
+    const plain = items().find((x) => x.n === '變形卷軸' && !x.equipped);
+    if (cfg.polyItem === 'seal') return seal || null;
+    if (cfg.polyItem === 'plain') return plain || null;
+    return seal || plain || null;
+  }
+  function weaponNow() { return items().find((x) => x.equipped && x.useType === 1) || null; }
+  function polyCheck() {
+    const w = W(), me = selfEnt();
+    if (!w || !me || !me.obj || st.dead) return;
+    const now = Date.now(), gfx = me.obj.gfx, who = nm(me.obj.name || '');
+    // ---- 外觀變了 ----
+    if (st.polyLastGfx === undefined || st.polyWho !== who) { st.polyLastGfx = gfx; st.polyWho = who; st.polyGfxAt = 0; }
+    const pend = st.polyPend;
+    if (gfx !== st.polyLastGfx) {
+      st.polyGfxAt = now; st.polyLastGfx = gfx;
+      if (pend && now - pend.at < 6000) {          // 自己用卷軸變的 → 記下這個樣子的外觀編號
+        if (pend.action) { const m = polyGfxMap(); m[pend.action] = gfx; lsSet('ydHelper.polyGfx', m); }
+        else { const m = baseGfxMap(); m[who] = gfx; lsSet('ydHelper.baseGfx', m); }
+        st.polyPend = null; st.polyFails = 0;
+        log('🎭 已變成「' + polyName(pend.action) + '」');
+      } else if (cfg.polyOn) {
+        st.polyForeign = true;
+        log('🎭 外觀被改變了（可能被別人用變身道具惡搞）');
+      }
+    } else if (pend && now - pend.at >= 6000) {   // 送了 6 秒外觀都沒變
+      st.polyPend = null;
+      if ((st.polyFails = (st.polyFails || 0) + 1) >= 2) { st.polyFails = 0; st.polyPauseUntil = now + 60000; log('⚠ 用變形卷軸連續沒變成功 → 停 1 分鐘再試'); }
+    }
+    // ---- 武器：記住手上的武器；變身時被拆掉就記下來 ----
+    const wp = weaponNow();
+    if (wp) { st.wpnId = wp.id; st.wpnName = wp.n; st.wpnStripped = 0; st.wpnLostAt = 0; }
+    else if (st.wpnId && !st.wpnLostAt) st.wpnLostAt = now;
+    if (!wp && st.wpnId && !st.wpnStripped && st.wpnLostAt && st.polyGfxAt && Math.abs(st.wpnLostAt - st.polyGfxAt) <= 4000) {
+      st.wpnStripped = now; st.wpnTryGfx = null; st.wpnStripGfx = gfx;
+      log('🗡 變身時武器「' + (st.wpnName || '') + '」被拆下來了' + (cfg.wpnReequip ? '，變回來後會自動裝回去' : ''));
+    }
+    if (!wp && st.wpnLostAt && !st.wpnStripped && now - st.wpnLostAt > 5000) { st.wpnId = 0; st.wpnLostAt = 0; }   // 自己卸下的 → 不管
+    // 原樣的外觀還沒記到：手上有武器、最近沒變身 → 先把現在的樣子當原樣
+    if (who && wp && !pend && baseGfxMap()[who] === undefined && now - (st.polyGfxAt || 0) > 10000) { const m = baseGfxMap(); m[who] = gfx; lsSet('ydHelper.baseGfx', m); }
+    // ---- 裝回武器 ----
+    if (cfg.wpnReequip && st.wpnStripped && !wp && st.wpnId && now - (st.polyGfxAt || 0) > 1500 && st.wpnTryGfx !== gfx && gfx !== st.wpnStripGfx && !st.polyPend && !(cfg.polyOn && (() => { const t = cfg.polyTarget ? polyGfxMap()[cfg.polyTarget] : baseGfxMap()[who]; return t !== undefined && t !== gfx; })())) {
+      const it = items().find((x) => x.id === st.wpnId);
+      if (!it) { st.wpnStripped = 0; st.wpnId = 0; }
+      else if (now - (st.wpnTryAt || 0) > 3000) {
+        st.wpnTryAt = now; st.wpnTryGfx = gfx;    // 這個樣子試一次；裝不上（這個變身不能拿武器）就等下次外觀改變再試
+        useItem(it); log('🗡 裝回武器「' + it.n + '」');
+      }
+    }
+    // ---- 變回指定的樣子 ----
+    if (!cfg.polyOn || st.polyPend || (st.polyPauseUntil || 0) > now) return;
+    if (st.polyCfgSig !== cfg.polyTarget) { st.polyCfgSig = cfg.polyTarget; st.polyForeign = false; st.polyLearnTried = false; }
+    const T = cfg.polyTarget || '';
+    const tg = T ? polyGfxMap()[T] : baseGfxMap()[who];
+    let need;
+    if (tg !== undefined) need = gfx !== tg;
+    else need = !!st.polyForeign || (!!T && !st.polyLearnTried);   // 還不知道目標外觀：被改了才變；指定變身先變一次記住
+    if (!need) { st.polyForeign = false; return; }
+    if (now - (st.polyGfxAt || 0) < 1500 || now - (st.polyAt || 0) < 4000) return;
+    const p = T ? polyInfo(T) : null;
+    if (p && st.level && st.level < p[2]) {
+      if (now - (st.polyLvAt || 0) > 300000) { st.polyLvAt = now; log('⚠ 「' + p[1] + '」要 ' + p[2] + ' 等才能變（你 ' + st.level + ' 等）→ 不變'); }
+      return;
+    }
+    const sc = polyScroll();
+    if (!sc) { if (now - (st.polyMissAt || 0) > 120000) { st.polyMissAt = now; log('⚠ 要變回「' + polyName(T) + '」，但背包沒有變形卷軸'); } return; }
+    st.polyAt = now; st.polyLearnTried = true; st.polyForeign = false;
+    st.polyPend = { at: now, action: T };
+    send({ t: 'poly.choose', itemId: sc.id, action: T });
+    log('🎭 用「' + sc.n + '」變回「' + polyName(T) + '」');
+  }
+
   // ======================= 危險判斷、就地補貨、自動開 ATS =======================
   // 補血用的那幾列（HP、不是瞬移／回村道具）
   const HEAL_SKILL_RE = /（技能(\d+)）$/;   // 危險判斷選了治癒技能：存成「✨初級治癒術（技能1）」
@@ -3151,6 +3239,7 @@
     try { scanChat(); } catch (e) { /* 忽略 */ }    // 聊天框「無法使用魔法」→ 沉默
     try { cureCheck(); } catch (e) { /* 忽略 */ }   // 保命＋自動解毒（各模式、ATS 開不開都做）
     try { convCheck(); } catch (e) { /* 忽略 */ }   // HP 夠、MP 不夠 → 魂體轉換／心靈轉換
+    try { polyCheck(); } catch (e) { /* 忽略 */ }   // 被亂變身 → 變回指定樣子；武器被拆 → 裝回去
     if (!cfg.on) return;
     // 半自動：只喝水、整理背包；買賣等你自己打開商店
     // 半自動：你自己開關 ATS。只「不自動回村補給」「不自動走回掛機／排程換點」；
