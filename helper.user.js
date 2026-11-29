@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.14.1';
+  const VERSION = '2.14.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -674,17 +674,46 @@
       log('📖 記下「' + vname + '」傳送師「' + talk.name + '」的價格：' + dests.map((d) => d.name + ' ' + d.price).join('、'));
     } catch (e) { /* 忽略 */ }
   }
+  // 沒有村莊傳送清單的 NPC（看過一次就永久記住，不再走過去白看）。妖精森林沒有傳送師（使用者 2026-11-29 說的）。
+  const NO_TELE_KEY = 'ydHelper.noTele';
+  const NO_TELE_SEED = ['傳送師 埃露娜'];
+  function noTeleSet() { let a = []; try { a = JSON.parse(localStorage.getItem(NO_TELE_KEY) || '[]') || []; } catch (e) { /* 忽略 */ } return new Set(NO_TELE_SEED.concat(a)); }
+  function noTeleAdd(n) { const S = noTeleSet(); if (S.has(n)) return; S.add(n); try { localStorage.setItem(NO_TELE_KEY, JSON.stringify([...S].filter((x) => !NO_TELE_SEED.includes(x)))); } catch (e) { /* 忽略 */ } }
   // 這裡的傳送師還沒記過 → 走過去看一次清單（只看不坐，不花錢）
   async function learnTeleHere() {
     const me = selfEnt(); if (!me) return null;
-    const tele = ents().filter((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && !e.dead && /傳送師/.test(nm(e.obj.name)) && !/村傳送師/.test(nm(e.obj.name)) && cheb(e, me) <= 40)
+    const bad = noTeleSet();
+    const tele = ents().filter((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && !e.dead && /傳送師/.test(nm(e.obj.name)) && !/村傳送師/.test(nm(e.obj.name)) && !bad.has(nm(e.obj.name)) && cheb(e, me) <= 40)
       .sort((a, b) => cheb(a, me) - cheb(b, me))[0];
     if (!tele) return null;
     const vname = teleVillageName(tele);
     try { await walkNear(tele); } catch (e) { if (e.message === ABORT) throw e; }
     const v = await learnTeleporter(tele, vname);
     if (v) log('📖 記下「' + vname + '」傳送師「' + v.tele + '」：' + v.dests.map((d) => d.name + ' ' + d.price).join('、'));
+    else { noTeleAdd(nm(tele.obj.name)); log('ℹ 「' + nm(tele.obj.name) + '」沒有村莊傳送清單，記住了，以後不再過去看'); }
     return v;
+  }
+  // ★說話卷軸（免費）：飛到離掛機點最近的村莊再走。妖精森林沒有傳送師，回卷落地後靠這個去古魯丁等地方。
+  async function bookHop(sp, label, here) {
+    if (!findItem('說話卷軸')) return false;
+    const V = Object.values(villages());
+    const groups = await petBook(); if (!groups) return false;
+    let best = null;
+    for (const g of groups) {
+      const gname = nm((g && (g.v || g.name)) || ''), gk = vnorm(gname); if (!gk) continue;
+      const v = V.find((x) => { const k = vnorm(x.name); return k && (k.includes(gk) || gk.includes(k)); }); if (!v) continue;
+      const c = costFrom(v, sp); if (c === Infinity) continue;
+      if (here !== Infinity && c + 150 > here) continue;
+      const rows = (g.rows || []).filter((r) => !r.off); if (!rows.length) continue;
+      const row = rows.find((r) => /傳送師/.test(bookRowName(r))) || rows[0];
+      if (!best || c < best.c) best = { c, row, name: gname };
+    }
+    if (!best) { closeShopUi(); return false; }
+    log('📜 去' + (label || '練功點') + '：用說話卷軸（免費）飛到「' + best.name + '」再走' + (here !== Infinity ? '（少走約 ' + (here - best.c) + ' 格）' : ''));
+    send({ t: 'teleport.go', id: best.row.id });
+    if (!(await teleported(10000))) { log('⚠ 說話卷軸傳送沒成功'); return false; }
+    await sleep(2500);
+    return true;
   }
   const routeFee = (r) => (r || []).reduce((a, x) => a + (x.price || 0), 0);
   const routeTxt = (r) => (r || []).map((x) => (villages()[x.from] || {}).name + '→' + (villages()[x.to] || {}).name + ' ' + (x.price || 0)).join('、');
@@ -796,6 +825,7 @@
     // ★近的（150 格內）直接走；遠的：坐傳送師到離掛機點最近的村莊再走（要少走 150 格以上才坐；差不多近就挑便宜的）
     const here = costFromHere(sp);
     if (here !== Infinity && here <= 150) return false;
+    if (await bookHop(sp, label, here)) return true;
     let cur = currentVillage();
     if (!cur) cur = await learnTeleHere();
     if (!cur) return false;
