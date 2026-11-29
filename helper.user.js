@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.3';
+  const VERSION = '2.13.4';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -422,7 +422,15 @@
       const byPc = a0.obj.kind === 'pc';
       const byPet = a0.obj.kind === 'npc' && a0.obj.master && nm(a0.obj.master) !== selfName();
       const byMob = a0.obj.kind === 'npc' && !a0.obj.master;
-      if (byPc || byPet) noteHostile(nm(byPc ? a0.obj.name : a0.obj.master));
+      if (byPc || byPet) {
+        const who = nm(byPc ? a0.obj.name : a0.obj.master);
+        noteHostile(who);
+        // 打我寵物的玩家（或他的寵物）也自動加入黑名單（跟「被玩家打就自動加入」同一個開關）
+        if (who) {
+          st.hitBy = [who].concat(st.hitBy.filter((x) => x !== who)).slice(0, 20);
+          if (cfg.autoBlack && !cfg.blacklist.includes(who)) { cfg.blacklist = cfg.blacklist.concat([who]); log('🚫 ' + who + ' 打我的寵物，加入黑名單'); }
+        }
+      }
       if (byPc || (byPet && cfg.pvpPet)) { if (hitDo('pet', 'pc', nm(byPc ? a0.obj.name : a0.obj.master))) { st.petHitAt = Date.now(); return; } }
       else if (byMob) { if (hitDo('pet', 'mob', nm(a0.obj.name))) { st.petHitAt = Date.now(); return; } }
     }
