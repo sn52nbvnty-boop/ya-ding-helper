@@ -81,6 +81,7 @@
     polyTarget: '',            // '' 原樣／其他＝變身代號（POLY_LIST 的第一欄）
     polyItem: 'both',          // both 先用刻印的再用一般的／seal 只用刻印／plain 只用一般
     wpnReequip: false,         // 被變身拆掉的武器，變回來後自動裝回去
+    wpnPick: 0,                // 指定裝回哪一把（物品編號；0＝裝回被拆下的那一把）
     // --- 被玩家攻擊 ---
     pvpOn: true,
     pvpPet: true,              // 玩家的寵物、召喚怪打我也算
@@ -2899,8 +2900,12 @@
     if (who && wp && !pend && baseGfxMap()[who] === undefined && now - (st.polyGfxAt || 0) > 10000) { const m = baseGfxMap(); m[who] = gfx; lsSet('ydHelper.baseGfx', m); }
     // ---- 裝回武器 ----
     if (cfg.wpnReequip && st.wpnStripped && !wp && st.wpnId && now - (st.polyGfxAt || 0) > 1500 && st.wpnTryGfx !== gfx && gfx !== st.wpnStripGfx && !st.polyPend && !(cfg.polyOn && (() => { const t = cfg.polyTarget ? polyGfxMap()[cfg.polyTarget] : baseGfxMap()[who]; return t !== undefined && t !== gfx; })())) {
-      const it = items().find((x) => x.id === st.wpnId);
-      if (!it) { st.wpnStripped = 0; st.wpnId = 0; }
+      const pickId = Number(cfg.wpnPick) || 0;
+      const it = items().find((x) => x.id === (pickId || st.wpnId));
+      if (!it) {
+        if (pickId) log('⚠ 指定的武器不在背包裡 → 不裝任何武器（請重新選）');
+        st.wpnStripped = 0; st.wpnId = 0;
+      }
       else if (now - (st.wpnTryAt || 0) > 3000) {
         st.wpnTryAt = now; st.wpnTryGfx = gfx;    // 這個樣子試一次；裝不上（這個變身不能拿武器）就等下次外觀改變再試
         useItem(it); log('🗡 裝回武器「' + it.n + '」');
@@ -3601,6 +3606,7 @@
       prices: st.shopPrices || {},
       have: cfg.supplies.map((s) => (s.name ? countOf(s.name) : 0)),
       bow: usingBow(),
+      weapons: items().filter((x) => x.useType === 1).map((x) => ({ id: x.id, n: base(x.n) || x.n, eq: !!x.equipped })),
       inv: [...inv.values()], hitBy: st.hitBy, near: [...new Set(nearPcs())], npcs: [...new Set(npcs)],
       blacklist: cfg.blacklist,
       spots: cfg.spots || [], spotUse: cfg.spotUse || '', maps: mapsList(), invMax: st.invMax || 0, mapNames: [...new Set(Object.values(mapNames()).filter(Boolean))],
