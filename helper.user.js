@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.14.0';
+  const VERSION = '2.14.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -686,7 +686,11 @@
     if (v) log('📖 記下「' + vname + '」傳送師「' + v.tele + '」：' + v.dests.map((d) => d.name + ' ' + d.price).join('、'));
     return v;
   }
-  // 從某個村莊坐傳送師到別的村莊：找最便宜的轉乘路線（只走「teleport 村莊」這種，地監那種不算）
+  const routeFee = (r) => (r || []).reduce((a, x) => a + (x.price || 0), 0);
+  const routeTxt = (r) => (r || []).map((x) => (villages()[x.from] || {}).name + '→' + (villages()[x.to] || {}).name + ' ' + (x.price || 0)).join('、');
+  // 從某個村莊坐傳送師到別的村莊：找最便宜的轉乘路線
+  //   每個村莊的傳送師價格都不一樣（同一段來回也不一定同價），用「每個村莊自己記到的價格」算總價最低的走法，
+  //   直達比較貴時會自動改成轉乘（例：A→B→C 加起來比 A→C 便宜就轉乘）（只走「teleport 村莊」這種，地監那種不算）
   function villageRoute(fromName, toName) {
     const V = villages(), from = vnorm(fromName), to = vnorm(toName);
     if (from === to) return [];
@@ -801,14 +805,13 @@
       const c = costFrom(v, sp); if (c === Infinity) continue;
       if (here !== Infinity && c + 150 > here) continue;
       const r = villageRoute(cur.name, v.name); if (!r || !r.length) continue;
-      const fee = r.reduce((a, x) => a + (x.price || 0), 0);
-      const score = c + fee / 10;
-      if (!best || score < best.score) best = { v, route: r, fee, score, c };
+      const fee = routeFee(r);
+      if (!best || fee < best.fee || (fee === best.fee && c < best.c)) best = { v, route: r, fee, c };
     }
     if (!best) return false;
     const route = best.route, fee = best.fee, b = best;
     if (goldNow() < fee + 50) { log('💸 要坐傳送師去「' + b.v.name + '」（' + fee + ' 元）比較近，但錢不夠，改用走的'); return false; }
-    log('🧙 去' + (label || '練功點') + '：坐傳送師 ' + route.map((x) => x.from + '→' + x.to).join('、') + '（' + fee + ' 元），從「' + b.v.name + '」走過去比較近' + (here !== Infinity ? '（少走約 ' + (here - b.c) + ' 格）' : ''));
+    log('🧙 去' + (label || '練功點') + '：算過最便宜的坐法 ' + routeTxt(route) + '（共 ' + fee + ' 元），從「' + b.v.name + '」走過去' + (here !== Infinity ? '（少走約 ' + (here - b.c) + ' 格）' : ''));
     await rideRoute(route);
     return true;
   }
@@ -868,15 +871,17 @@
     for (const k of ks) {
       if (!k.vil) continue;
       const r = villageRoute(cur.name, k.vil.name); if (!r) continue;
-      const fee = r.reduce((a, x) => a + (x.price || 0), 0);
-      if (!best || fee < best.fee) best = { k, r, fee };
+      const fee = routeFee(r);
+      const rb = villageRoute(k.vil.name, cur.name);
+      const back = rb ? routeFee(rb) : fee;   // 回程價格不一定一樣；那邊的傳送師還沒記過就先當同價
+      if (!best || fee + back < best.fee + best.back) best = { k, r, fee, back, known: !!rb };
     }
     if (!best) { if (here2) return await walkTo(here2); return null; }
-    if (goldNow() < best.fee * 2 + 200) {
-      if (here2) { log('💸 坐傳送師來回要 ' + best.fee * 2 + ' 元，錢不夠 → 改用走的'); return await walkTo(here2); }
+    if (goldNow() < best.fee + best.back + 200) {
+      if (here2) { log('💸 坐傳送師來回要 ' + (best.fee + best.back) + ' 元，錢不夠 → 改用走的'); return await walkTo(here2); }
       log('💸 去「' + best.k.vil.name + '」領寵要坐傳送師 ' + best.fee + ' 元，錢不夠'); return null;
     }
-    log('🐾 坐最便宜的傳送師去「' + best.k.vil.name + '」的寵物保管處（' + best.fee + ' 元），領完再傳回「' + cur.name + '」');
+    log('🐾 領寵算過最便宜：去「' + best.k.vil.name + '」' + routeTxt(best.r) + '（' + best.fee + ' 元）＋回「' + cur.name + '」' + (best.known ? best.back + ' 元' : '約 ' + best.back + ' 元（那邊價格還沒記過，到了會先看）') + '，來回共 ' + (best.fee + best.back) + ' 元');
     await rideRoute(best.r);
     st.keeperFrom = cur.name;
     return await findNpc(best.k.n);
@@ -944,9 +949,9 @@
       if (!here || vnorm(here.name) === vnorm(from)) return;
       const r = villageRoute(here.name, from);
       if (!r || !r.length) { log('⚠ 「' + here.name + '」的傳送師回不了「' + from + '」，改從這裡走'); return; }
-      const fee = r.reduce((a, x) => a + (x.price || 0), 0);
+      const fee = routeFee(r);
       if (goldNow() < fee) { log('💸 坐傳送師回「' + from + '」要 ' + fee + ' 元，錢不夠，改從這裡走'); return; }
-      log('🧙 領完寵 → 坐傳送師回「' + from + '」（' + fee + ' 元）');
+      log('🧙 領完寵 → 用最便宜的坐法回「' + from + '」：' + routeTxt(r) + '（共 ' + fee + ' 元）');
       await rideRoute(r);
     } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師回「' + from + '」失敗（' + e.message + '），改從這裡走'); }
   }
