@@ -81,6 +81,8 @@
     polyTarget: '',            // '' 原樣／其他＝變身代號（POLY_LIST 的第一欄）
     polyItem: 'both',          // both 先用刻印的再用一般的／seal 只用刻印／plain 只用一般
     wpnReequip: false,         // 被變身拆掉的武器，變回來後自動裝回去
+    polyBlack: true,           // 被玩家變身 → 把他加入黑名單
+    polyTp: false,             // 被玩家變身 → 立刻瞬移
     wpnPick: 0,                // 指定裝回哪一把（物品編號；0＝裝回被拆下的那一把）
     // --- 被玩家攻擊 ---
     pvpOn: true,
@@ -260,6 +262,12 @@
 
   function onMsg(m) {
     if (!m || !m.t) return;
+    // 記下最近幾秒誰對誰做了動作（被變身時用來找是誰變的）
+    if (m.t === 'obj.attack' || m.t === 'obj.action' || m.t === 'obj.attackMany' || m.t === 'fx.obj') {
+      if (!st.acts) st.acts = [];
+      st.acts.push({ t: m.t, id: m.id, targetId: m.targetId, hits: m.hits ? m.hits.map((h) => h.id) : undefined, action: m.action, gfx: m.gfx, at: Date.now() });
+      if (st.acts.length > 60) st.acts.splice(0, st.acts.length - 60);
+    }
     for (let i = waiters.length - 1; i >= 0; i--) {
       try { if (waiters[i].pred(m)) { const w = waiters.splice(i, 1)[0]; w.res(m); } } catch (e) { /* 忽略 */ }
     }
@@ -2455,6 +2463,7 @@
   function onOut(m) {
     if (!m || !m.t) return;
     const w = W(), now = Date.now();
+    if (m.t === 'poly.choose' && !(st.polyPend && now - st.polyPend.at < 4000)) st.userPolyAt = now;   // 你自己用變形卷軸變的（不算被惡搞）
     if (m.t === 'npc.talk') {
       const e = w && w.ents && w.ents.get(m.id);
       // 寵物／召喚獸（有 master）不是傳送點，別記成傳送 NPC，否則會把自己的寵物（例如「狼」）記成傳送師、污染路線
@@ -2869,6 +2878,33 @@
     return seal || plain || null;
   }
   function weaponNow() { return items().find((x) => x.equipped && x.useType === 1) || null; }
+  // 誰把我變身的：前 4 秒內「對我出手」的玩家優先；沒有就找 12 格內剛做動作的玩家（最近的）
+  function polyCulprit() {
+    const w = W(), me = selfEnt(), now = Date.now(), sid = selfId();
+    if (!w || !me) return null;
+    const acts = (st.acts || []).filter((a) => now - a.at < 4000);
+    const pc = (id) => { const e = id && w.ents && w.ents.get(id); return e && e.obj && e.obj.kind === 'pc' && id !== sid ? e : null; };
+    try { lsSet('ydHelper.polyEvidence', { at: now, gfx: me.obj.gfx, acts: acts.map((a) => Object.assign({}, a, { name: pc(a.id) ? nm(pc(a.id).obj.name) : '', dt: now - a.at })) }); } catch (e) { /* 忽略 */ }
+    const hit = acts.filter((a) => pc(a.id) && (a.targetId === sid || (a.hits && a.hits.includes(sid)))).pop();
+    if (hit) return { name: nm(pc(hit.id).obj.name), sure: true };
+    const near = acts.filter((a) => (a.t === 'obj.action' || a.t === 'obj.attack' || a.t === 'obj.attackMany') && pc(a.id) && cheb(pc(a.id), me) <= 12)
+      .map((a) => pc(a.id)).sort((a, b) => cheb(a, me) - cheb(b, me));
+    const names = [...new Set(near.map((e) => nm(e.obj.name)).filter(Boolean))];
+    if (names.length === 1) return { name: names[0], sure: false };   // 旁邊只有他一個在施法 → 算他
+    if (names.length > 1) log('🎭 被變身時旁邊有好幾個人在施法（' + names.join('、') + '），看不出是誰，不加黑名單');
+    return null;
+  }
+  // 被玩家變身：照設定加入黑名單、瞬移
+  function onPolyPrank() {
+    const c = polyCulprit();
+    const who = c && c.name;
+    log('🎭 被' + (who ? '玩家「' + who + '」' + (c.sure ? '' : '（推測，他剛好在旁邊施法）') : '別人（看不出是誰）') + '變身了');
+    if (who) {
+      noteHostile(who);
+      if (cfg.polyBlack && !(cfg.blacklist || []).includes(who)) { cfg.blacklist = (cfg.blacklist || []).concat([who]); log('🚫 ' + who + ' 把我變身，加入黑名單'); }
+    }
+    if (cfg.polyTp && cfg.on) { st.lastTpAt = 0; randomTp('item', '瞬間移動卷軸', 0, '被玩家變身'); }
+  }
   function polyCheck() {
     const w = W(), me = selfEnt();
     if (!w || !me || !me.obj || st.dead) return;
@@ -2883,9 +2919,13 @@
         else { const m = baseGfxMap(); m[who] = gfx; lsSet('ydHelper.baseGfx', m); }
         st.polyPend = null; st.polyFails = 0;
         log('🎭 已變成「' + polyName(pend.action) + '」');
-      } else if (cfg.polyOn) {
-        st.polyForeign = true;
-        log('🎭 外觀被改變了（可能被別人用變身道具惡搞）');
+      } else if (now - (st.userPolyAt || 0) > 8000) {
+        // 不是輔助變的、也不是你自己用卷軸變的。變回原樣（變身時間到）不算被惡搞。
+        const base = baseGfxMap()[who];
+        if (base === undefined || gfx !== base) {
+          if (cfg.polyOn) st.polyForeign = true;
+          try { onPolyPrank(); } catch (e) { /* 忽略 */ }
+        }
       }
     } else if (pend && now - pend.at >= 6000) {   // 送了 6 秒外觀都沒變
       st.polyPend = null;
