@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.2';
+  const VERSION = '2.13.3';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -525,6 +525,29 @@
     send({ t: 'teleport.go', id: r.id });
     if (!(await teleported(10000))) { log('⚠ 說話卷軸傳送「' + word + '」沒成功'); return false; }
     await sleep(2000);
+    return true;
+  }
+  // 補給用：說話卷軸飛到「有雜貨商（最好也有武器商）」的村莊，挑離現在最近的那個
+  async function flyShopTown() {
+    const groups = await petBook(); if (!groups) return false;
+    const me = selfEnt(), w = W(), V = Object.values(villages());
+    let best = null, bd = Infinity;
+    for (const g of groups) {
+      const rows = (g.rows || []).filter((r) => !r.off);
+      const gro = rows.find((r) => bookRowName(r).includes('雜貨')); if (!gro) continue;
+      const hasW = rows.some((r) => bookRowName(r).includes('武器'));
+      const gname = nm((g && (g.v || g.name)) || ''), gk = vnorm(gname);
+      const v = gk ? V.find((x) => { const k = vnorm(x.name); return k && (k.includes(gk) || gk.includes(k)); }) : null;
+      if (v && v.mapId === 0 && w && w.mapId !== 0) continue;   // 說話之島：離大陸太遠，不去
+      const d = (v && me && w && v.mapId === w.mapId ? cheb(me, v) : 5000) + (hasW ? 0 : 3000);
+      if (d < bd) { bd = d; best = { r: gro, name: gname }; }
+    }
+    if (!best) { log('ℹ 傳送書裡找不到有雜貨商的村莊'); return false; }
+    log('🧭 回卷落點附近沒有雜貨店 → 用說話卷軸飛到「' + (best.name ? best.name + ' ' : '') + bookRowName(best.r) + '」買賣，買完再用回卷回來');
+    send({ t: 'teleport.go', id: best.r.id });
+    if (!(await teleported(10000))) { log('⚠ 說話卷軸傳送沒成功，改在這附近找'); return false; }
+    await sleep(2500);
+    for (let k = 0; k < 12; k++) { const m2 = selfEnt(); if (m2 && ents().some((e) => e.obj && e.obj.kind === 'npc' && !e.obj.master && cheb(e, m2) <= 40)) break; await sleep(500); }
     return true;
   }
   // 一鍵建檔：趁「說話卷軸」還在（新手前 3 天的道具，之後回收就永遠沒有），
@@ -1137,6 +1160,12 @@
       const far = me0 ? cheb(me0, p) : 0;
       if (far > ((opts && opts.maxWalk) || 100)) continue;   // 大地圖上別的村莊的同名 NPC：不走過去
       log('🚶 走去找「' + p.n + '」（' + p.gx + ',' + p.gy + '）');
+      if (far > 50) {   // 太遠：遊戲找路有距離限制，用分段走
+        try { await walkBack({ mapId: w.mapId, gx: p.gx, gy: p.gy }, '「' + p.n + '」旁邊'); }
+        catch (x) { if (st.dead || x.message === ABORT) throw x; log('⚠ ' + x.message); }
+        e = npcNamed(word); if (e) return e;
+        continue;
+      }
       let ok = false;
       for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) {
         try { if (w.walkTo(p.gx + dx, p.gy + dy)) { ok = true; break; } } catch (x) { /* 換下一格 */ }
@@ -1460,6 +1489,10 @@
         const v0 = currentVillage(), me0 = selfEnt();
         log('🏠 回到' + (v0 ? '「' + nm(v0.name) + '」' : mapNm(W().mapId)) + (me0 ? '（' + me0.gx + ',' + me0.gy + '）' : ''));
       }
+      // ★回卷落點沒有雜貨店（例如精靈森林）→ 有說話卷軸就直接飛到有雜貨店＋武器店的村莊買賣，買完再用回卷回來
+      //   （以前是硬走 300 多格，路找不到就什麼都沒買又回練功點）
+      let flewShop = false;
+      if (!here && findItem('說話卷軸') && !npcNamesHere('雜貨', false).some((n) => npcDist(n) <= 160)) flewShop = await flyShopTown();
       rememberNpcs();
       // 依這個村莊記得的商店挑商人：缺什麼就去找有賣的，賣完、買完就不再多跑
       const done = new Set(), tried = new Set();
@@ -1518,6 +1551,11 @@
       if (opts && opts.pets && !here && !myPets().some((e) => !e.dead)) {
         if (goldNow() < 50) log('💸 想順便領寵，但錢不夠（每隻 50 元）');
         else await retrievePets('補給順便領寵', { inline: true });
+      }
+      // 用說話卷軸飛去別的村莊買的 → 用回卷回到原本的落點再走記住的路（不要從那個村莊一路走回去）
+      if (flewShop) {
+        try { log('🏠 買賣完 → 用回卷回去，照記住的路回練功點（不從這個村莊走過去）'); await goHome(); }
+        catch (e3) { if (st.dead || e3.message === ABORT) throw e3; log('⚠ 買完用回卷沒成功（' + e3.message + '），改從這裡走'); }
       }
       if (target) {
         st.curSpot = target.id;
