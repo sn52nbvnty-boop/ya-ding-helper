@@ -1,9 +1,9 @@
 {
- "ver": 18,
- "notes": "第18版：掛機地圖「設定」的被攻擊改成四格：人物／寵物 × 被玩家打／被怪物打，各自選不處理、瞬移、回村、回村後換下一個掛機點、換地圖。",
- "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
- "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
- "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "1bb1c972c2e28d0b0598358296e487ca60143be0e7b67d9be948ae0186dfbf4d",
- "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
+  "ver": 18,
+  "notes": "js 2.13.2：寵物掉血時，只有黑名單或剛打過你的玩家在附近才算被玩家打；路過的玩家不再害你一直回村。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v18/ya-ding-helper.exe",
+  "exe_sha": "274e5eb01d6a6790dc33fb8e3749589cfd6baf5faaff47581ad26c95c9b47d3e",
+  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
+  "js_sha": "5738cf3ad6e7f132c596e17454516a3234d9680d019a1541a33c570f2dacfafd",
+  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
