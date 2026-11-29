@@ -441,6 +441,19 @@
   // 寵物血變少，但沒收到「誰打牠」（怪的魔法、遠距離攻擊遊戲只送血條變化）→ 也當成被怪打
   function onPetHpDrop(id, from, to) {
     if (Date.now() - (st.petHitAt || 0) < 1500) return;          // 剛剛已經有「被打」訊息處理過了
+    // 遠距離攻擊（弓箭、魔法）遊戲常常只送血條變化，不說誰打的 → 寵物附近 15 格內有別的玩家（或別人的寵物），就當成被玩家打
+    const pet = W() && W().ents && W().ents.get(id);
+    if (pet && cfg.on) {
+      const me = selfEnt(), myN = selfName();
+      const pcs = ents().filter((e) => e !== me && e.obj && !e.dead && cheb(e, pet) <= 15
+        && (e.obj.kind === 'pc' || (e.obj.kind === 'npc' && e.obj.master && nm(e.obj.master) !== myN)))
+        .sort((a, b) => (a.obj.kind === 'pc' ? 0 : 1) - (b.obj.kind === 'pc' ? 0 : 1) || cheb(a, pet) - cheb(b, pet));   // 玩家本人優先
+      if (pcs.length) {
+        log('🐾 寵物血 ' + from + '% → ' + to + '%，附近有玩家「' + nm(pcs[0].obj.kind === 'pc' ? pcs[0].obj.name : pcs[0].obj.master) + '」→ 當成被玩家打');
+        st.petHitAt = 0; onPetHit(pcs[0].obj.id);
+        return;
+      }
+    }
     if (!cfg.on || !cfg.petFleeOn || !cfg.petFleeMob || st.busy) return;
     if (Date.now() - (st.petFleeAt || 0) < 8000) return;
     st.petFleeAt = Date.now();
@@ -1103,15 +1116,16 @@
     if (!spots.length && !findItem('說話卷軸')) { log('⚠ 不知道「' + word + '」在哪：請自己走到看得到他的地方一次，之後就會記住（或帶「說話卷軸」，我可以自己飛過去）'); return null; }
     const me0 = selfEnt();
     for (const p of spots) {
-      if (me0 && cheb(me0, p) > 100) continue;   // 大地圖上別的村莊的同名 NPC：不走過去
+      const far = me0 ? cheb(me0, p) : 0;
+      if (far > ((opts && opts.maxWalk) || 100)) continue;   // 大地圖上別的村莊的同名 NPC：不走過去
       log('🚶 走去找「' + p.n + '」（' + p.gx + ',' + p.gy + '）');
       let ok = false;
       for (const [dx, dy] of [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [-1, -1], [2, 0], [0, 2]]) {
         try { if (w.walkTo(p.gx + dx, p.gy + dy)) { ok = true; break; } } catch (x) { /* 換下一格 */ }
       }
       if (!ok) continue;
-      const t0 = Date.now();
-      while (Date.now() - t0 < 60000) {
+      const t0 = Date.now(), lim = Math.max(60000, far * 800);   // 遠的給比較久
+      while (Date.now() - t0 < lim) {
         await sleep(800);
         e = npcNamed(word);
         if (e) return e;
@@ -1437,11 +1451,17 @@
         for (const word of ['雜貨', '武器']) {
           const me = selfEnt();
           const cands = npcNamesHere(word, false).filter((n) => !done.has(n))
-            .map((n) => ({ n, d: npcDist(n) })).filter((x) => x.d <= 160).sort((a, b) => a.d - b.d);   // 大村莊（奇岩）的店離中心比較遠
-          if (!cands.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
-          const n0 = cands[0].n; done.add(n0); mustDone++;
+            .map((n) => ({ n, d: npcDist(n) })).sort((a, b) => a.d - b.d);
+          let near = cands.filter((x) => x.d <= 160);   // 大村莊（奇岩）的店離中心比較遠
+          // 這個村莊沒有（例如精靈森林沒有雜貨店）→ 同一張地圖、400 格內記得的最近那家，用走的（不飛去別的村莊）
+          if (!near.length) {
+            near = cands.filter((x) => x.d <= 400);
+            if (near.length) log('🚶 這個村莊沒有「' + word + '」商人 → 走去最近的「' + near[0].n + '」（' + near[0].d + ' 格）');
+          }
+          if (!near.length) { log('⚠ 這個村莊附近找不到「' + word + '」商人'); continue; }
+          const n0 = near[0].n; done.add(n0); mustDone++;
           log('🛒 回村必去：「' + n0 + '」');
-          const npc = await findNpc(n0, { sameVillage: true });
+          const npc = await findNpc(n0, { sameVillage: true, maxWalk: 400 });
           if (!npc) { log('⚠ 找不到「' + n0 + '」'); continue; }
           try { await walkNear(npc); for (const x of await trade(npc)) tried.add(x); }
           catch (e2) { if (st.dead || e2.message === ABORT) throw e2; log('⚠ ' + e2.message); closeShopUi(); }
