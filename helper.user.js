@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.13.1';
+  const VERSION = '2.13.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -340,6 +340,7 @@
     const who = nm(isPc ? e.obj.name : e.obj.master);
     if (who) {
       st.hitBy = [who].concat(st.hitBy.filter((x) => x !== who)).slice(0, 20);
+      noteHostile(who);
       if (cfg.autoBlack && !cfg.blacklist.includes(who)) { cfg.blacklist = cfg.blacklist.concat([who]); log('🚫 ' + who + ' 打我，加入黑名單'); }
       // 黑名單「被打才飛」：黑名單的人（或他的寵物）打到我 → 用黑名單道具（看到時不飛）。半自動也照黑名單設定運作。
       if (cfg.on && cfg.blackOn && cfg.blackHitOnly && cfg.blacklist.includes(who)) {
@@ -421,6 +422,7 @@
       const byPc = a0.obj.kind === 'pc';
       const byPet = a0.obj.kind === 'npc' && a0.obj.master && nm(a0.obj.master) !== selfName();
       const byMob = a0.obj.kind === 'npc' && !a0.obj.master;
+      if (byPc || byPet) noteHostile(nm(byPc ? a0.obj.name : a0.obj.master));
       if (byPc || (byPet && cfg.pvpPet)) { if (hitDo('pet', 'pc', nm(byPc ? a0.obj.name : a0.obj.master))) { st.petHitAt = Date.now(); return; } }
       else if (byMob) { if (hitDo('pet', 'mob', nm(a0.obj.name))) { st.petHitAt = Date.now(); return; } }
     }
@@ -438,19 +440,34 @@
     log('🐾 寵物被' + (isPc ? '玩家' : '怪') + '攻擊 → 瞬移');
     petFleeTp('寵物被攻擊');
   }
-  // 寵物血變少，但沒收到「誰打牠」（怪的魔法、遠距離攻擊遊戲只送血條變化）→ 也當成被怪打
+  // 寵物血變少，但沒收到「誰打牠」（怪的魔法、遠距離攻擊遊戲只送血條變化）
+  //   以前：附近 15 格有玩家就當成被玩家打 → 玩家只是路過也會飛，一直回村。
+  //   現在：只有「確定是敵人」的玩家在附近才算被玩家打：黑名單上的人，或 10 分鐘內真的打過我／我的寵物的人。
+  //         其他玩家只是在旁邊 → 不算被玩家打；附近 8 格有怪 → 算被怪打；都不是 → 記一筆、不飛（補血照補）。
+  function hostileNames() {
+    const now = Date.now(), out = new Set(cfg.blacklist || []);
+    if (st.hostileAt instanceof Map) for (const [n, t] of st.hostileAt) if (now - t < 600000) out.add(n);
+    return out;
+  }
+  function noteHostile(name) { if (!name) return; if (!(st.hostileAt instanceof Map)) st.hostileAt = new Map(); st.hostileAt.set(name, Date.now()); }
   function onPetHpDrop(id, from, to) {
     if (Date.now() - (st.petHitAt || 0) < 1500) return;          // 剛剛已經有「被打」訊息處理過了
-    // 遠距離攻擊（弓箭、魔法）遊戲常常只送血條變化，不說誰打的 → 寵物附近 15 格內有別的玩家（或別人的寵物），就當成被玩家打
     const pet = W() && W().ents && W().ents.get(id);
     if (pet && cfg.on) {
-      const me = selfEnt(), myN = selfName();
+      const me = selfEnt(), myN = selfName(), bad = hostileNames();
+      const ownerOf = (e) => nm(e.obj.kind === 'pc' ? e.obj.name : e.obj.master);
       const pcs = ents().filter((e) => e !== me && e.obj && !e.dead && cheb(e, pet) <= 15
         && (e.obj.kind === 'pc' || (e.obj.kind === 'npc' && e.obj.master && nm(e.obj.master) !== myN)))
+        .filter((e) => bad.has(ownerOf(e)))
         .sort((a, b) => (a.obj.kind === 'pc' ? 0 : 1) - (b.obj.kind === 'pc' ? 0 : 1) || cheb(a, pet) - cheb(b, pet));   // 玩家本人優先
       if (pcs.length) {
-        log('🐾 寵物血 ' + from + '% → ' + to + '%，附近有玩家「' + nm(pcs[0].obj.kind === 'pc' ? pcs[0].obj.name : pcs[0].obj.master) + '」→ 當成被玩家打');
+        log('🐾 寵物血 ' + from + '% → ' + to + '%，附近有敵人「' + ownerOf(pcs[0]) + '」（黑名單／剛打過我）→ 當成被玩家打');
         st.petHitAt = 0; onPetHit(pcs[0].obj.id);
+        return;
+      }
+      const mobNear = ents().some((e) => isMob(e) && cheb(e, pet) <= 8);
+      if (!mobNear) {
+        if (Date.now() - (st.petDropLog || 0) > 60000) { st.petDropLog = Date.now(); log('🐾 寵物血 ' + from + '% → ' + to + '%，附近沒有怪、也沒有敵人（路過的玩家不算）→ 不飛，照常補血'); }
         return;
       }
     }
