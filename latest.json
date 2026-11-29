@@ -1,9 +1,9 @@
 {
-  "ver": 20,
-  "notes": "第20版：保命頁新增「變身固定」— 被別人亂變身會自動用變形卷軸變回原樣或指定的變身（清單附等級）；變身被拆下的武器，變回來後自動裝回。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v20/ya-ding-helper.exe",
-  "exe_sha": "2a5cbac2e9a73f5675b0132853d2d05e04d6afb601f237c073b59dfec5922e24",
+  "ver": 21,
+  "notes": "第21版：變身固定的「武器自動裝回」可以自己指定裝回哪一把（同名武器也分得出來）。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v21/ya-ding-helper.exe",
+  "exe_sha": "5e835cba7e17ea29688b0e59c811a4625dc8c91d7619c8943a245ad9705b83d5",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "d34769b3017e1f3fbc3fa3c293337dda45e6fff21edcac3361298ad97c3b7605",
+  "js_sha": "aad9b8eee38ab06bfaf177b9ea0feb3146695c4141090e3159cc422d244ddc97",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
