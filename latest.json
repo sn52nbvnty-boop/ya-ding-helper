@@ -1,9 +1,9 @@
 {
  "ver": 17,
- "notes": "第17版（補充）：寵物被魔法／遠距離打到也會瞬移，瞬移失敗會講；回村補給不再用說話卷軸飛去別的村莊（例如奇岩）；寵物死掉會記下來。",
+ "notes": "第17版（補充2）：寵物被遠距離打、附近有玩家就當成被玩家打；回村的村莊沒有商店就走去同一張地圖最近的店，不再飛去說話之島、奇岩。",
  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v17/ya-ding-helper.exe",
  "exe_sha": "5f795f0b17100af0ad766eeca2ca9736a288c2a3fa02ee35e526158f34a34569",
  "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
- "js_sha": "a2299ab68de132dd13559bb2f7afbd92dbc5e4e5c14196b2bf2be91d9abdffec",
+ "js_sha": "88b8defe335b262f3dd64c29db984c9efbf0c89834ff473d6e7f694fe737c929",
  "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
