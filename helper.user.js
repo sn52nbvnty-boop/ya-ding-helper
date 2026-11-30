@@ -11,14 +11,16 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.6';
+  const VERSION = '2.17.7';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
     if (OLD && OLD.st && OLD.st.busy) { setTimeout(boot, 2000); return; }
     let carry = null;
     try {
-      if (OLD && OLD.dispose) carry = OLD.dispose();
+      // 2.17.7：關主程式時輔助被卸載（window.__ydHelper 清掉），但背包、HP 等狀態留在 __ydCarry → 重開主程式接回來，不用按 F5
+      if (!OLD && window.__ydCarry) { carry = window.__ydCarry; window.__ydCarry = undefined; }
+      else if (OLD && OLD.dispose) carry = OLD.dispose();
       else if (OLD && OLD.cfg) { OLD.cfg.on = false; carry = { st: OLD.st }; } // 很舊的版本：讓它停手
     } catch (e) { /* 忽略 */ }
     main(carry);
@@ -4051,6 +4053,8 @@
     clearInterval(poll); clearInterval(tickTimer); clearInterval(sampleTimer); clearInterval(healTimer);
     outQ.length = 0;
     if (panel) { try { panel.remove(); document.getElementById('ydh-btn')?.remove(); } catch (e) { /* 忽略 */ } }
+    st.busy = ''; st.pollAt = 0;
+    window.__ydCarry = { st, DESC };   // 卸載後也留著狀態，下一個版本（重開主程式）接手
     return { st, DESC };
   }
 
