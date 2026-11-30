@@ -1,9 +1,9 @@
 {
   "ver": 27,
-  "notes": "輔助 2.17.1：死亡後自動按重新開始、回村補給後回原掛機點繼續練（30 分鐘內死 3 次就停）；保命瞬移失敗會記下原因。",
+  "notes": "輔助 2.17.2：死亡後自動重新開始、回村補給後回去練（30 分鐘死 3 次就停）；妖精補給完先放世界樹的呼喚，在世界樹等 HP／MP 滿再出發。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
   "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "a4fcdb2f7fa7fe68d45d7e635704a0608b4f4f1c61a80448d5335f4970d02fb2",
+  "js_sha": "a742d6bea90815c9e82533f116362b6c30f023134c4923d1f4b5bd16bcc6451d",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
