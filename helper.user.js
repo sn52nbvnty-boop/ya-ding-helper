@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.2';
+  const VERSION = '2.17.3';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -93,6 +93,7 @@
     pvpBackSec: 0,             // 回村後等幾秒自動回原練功點（0＝不回去）
     // --- 其他 ---
     stopOnDeath: true,
+    sellOnlyUnid: true,        // 裝備只賣「沒鑑定過」的（+1、+2…、鑑定過的、穿在身上的一律不賣）
     deathRestart: true,        // 死亡後自動按「重新開始」→ 回村補給 → 回掛機點繼續練（「死亡時暫停輔助」沒勾才會做）
     deathRestartSec: 8,        // 死掉後等幾秒才按重新開始
     treeRest: true,            // 妖精：回村補給（含死亡復活）買完 → 放「世界樹的呼喚」飛到世界樹，等 HP／MP 滿再出發（有學這個技能才會做）
@@ -240,6 +241,16 @@
   // 物品「基本名稱」：拿掉 (揮舞)(穿戴) 這種狀態字，清單比對用完全相同
   const base = (n) => String(n || '').replace(/\s*\((揮舞|穿戴|使用中)\)\s*$/, '').trim();
   const inList = (n, list) => (list || []).includes(base(n));
+  // 裝備類（武器、盔甲、T恤、斗篷、手套、靴子、頭盔、戒指、項鍊、盾牌、耳環、腰帶…）
+  const GEAR_USE = new Set([1, 2, 18, 19, 20, 21, 22, 23, 24, 25, 40, 41, 42, 43, 44, 45, 46, 47]);
+  // 這件能不能賣：穿在身上不賣；有強化值（+1、-1…）不賣；裝備類鑑定過的（status 第 1 位）不賣，只賣沒鑑定的
+  function sellSafe(it) {
+    if (!it || it.equipped) return false;
+    const n = nm(it.name || it.n || '');
+    if (/^[+-]\d+\s/.test(n)) return false;
+    if (cfg.sellOnlyUnid !== false && GEAR_USE.has(Number(it.useType)) && (Number(it.status) & 1)) return false;
+    return true;
+  }
   const waiters = [];
   function waitMsg(pred, ms) {
     return new Promise((res) => {
@@ -1488,7 +1499,7 @@
   function sellables() {
     const sellW = words(cfg.sellNames), keepW = words(cfg.keepNames).concat(cfg.supplies.map((s) => s.name).filter(Boolean));
     const now = Date.now(), ns = st.noSell || new Map();
-    return items().filter((it) => !it.equipped && (inList(it.n, cfg.sellList) || hit(it.n, sellW)) && !hit(it.n, keepW) && !((ns.get(base(it.n)) || 0) > now));
+    return items().filter((it) => sellSafe(it) && (inList(it.n, cfg.sellList) || hit(it.n, sellW)) && !hit(it.n, keepW) && !((ns.get(base(it.n)) || 0) > now));
   }
   // 這次回村下一個要找的商人（找過的不再找）：
   //   1. 缺的補給 → 這個村莊記得「有賣」的商人，能一次買最多樣的先去（設定的商人優先、再來是近的）
@@ -1579,7 +1590,7 @@
     const sellW = words(cfg.sellNames), keepW = words(cfg.keepNames).concat(cfg.supplies.map((s) => s.name).filter(Boolean));
     return (bl.items || []).map((x) => st.inv.get(x.id)).filter(Boolean)
       .map((it) => ({ it, n: nm(it.name) }))
-      .filter((x) => !x.it.equipped && (inList(x.n, cfg.sellList) || hit(x.n, sellW)) && !hit(x.n, keepW))
+      .filter((x) => sellSafe(x.it) && (inList(x.n, cfg.sellList) || hit(x.n, sellW)) && !hit(x.n, keepW))
       .map((x) => ({ id: x.it.id, count: x.it.count || 1 }));
   }
   function semi() { return cfg.mode === 'semi'; }
@@ -3971,8 +3982,8 @@
     const inv = new Map();
     for (const it of items()) {
       const n = base(it.n); if (!n) continue;
-      const g = inv.get(n) || { n, count: 0, equipped: false, locked: false };
-      g.count += it.count || 1; g.equipped = g.equipped || !!it.equipped; g.locked = g.locked || !!(it.status & 4);
+      const g = inv.get(n) || { n, count: 0, equipped: true, locked: false };
+      g.count += it.count || 1; g.equipped = g.equipped && !!it.equipped; g.locked = g.locked || !!(it.status & 4);   // 2.17.3：全部都穿在身上才算「裝備中」（身上穿一件、背包還有 25 件的要能設成賣掉）
       inv.set(n, g);
     }
     const npcs = ents().filter((e) => e.obj && e.obj.kind === 'npc' && e.obj.npc === 'n').map((e) => nm(e.obj.name)).filter(Boolean);
