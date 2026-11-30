@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.1';
+  const VERSION = '2.17.2';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -95,6 +95,8 @@
     stopOnDeath: true,
     deathRestart: true,        // 死亡後自動按「重新開始」→ 回村補給 → 回掛機點繼續練（「死亡時暫停輔助」沒勾才會做）
     deathRestartSec: 8,        // 死掉後等幾秒才按重新開始
+    treeRest: true,            // 妖精：回村補給（含死亡復活）買完 → 放「世界樹的呼喚」飛到世界樹，等 HP／MP 滿再出發（有學這個技能才會做）
+    treeRestMin: 10,           // 在世界樹最多等幾分鐘
     deathMax: 3,               // 30 分鐘內死幾次就不再自動重來（避免一直死一直回去）
     // --- 動作間隔（避免送太密）---
     gapMs: 400,                // 每個動作至少隔幾毫秒
@@ -669,6 +671,7 @@
           send({ t: 'teleport.go', id: r.id });
           if (!(await tele)) { log('　⚠ 「' + name + '」沒反應，跳過'); continue; }
           await sleep(3200);               // 站穩，讓 trackMap 記住這張地圖＋進場座標
+          for (let k = 0; k < 6 && W() && !mapsMem()[String(W().mapId)]; k++) { trackMap(); await sleep(500); }   // 還沒記到就再等一下（最多 3 秒），不然會漏記
           rememberNpcs();                  // 記住這裡看得到的 NPC 位置
           const p = posHere();
           log('　✔ ' + mapNm(W().mapId) + '（' + (p ? p.gx + ',' + p.gy : '?') + '）');
@@ -904,6 +907,36 @@
     log('⚠ 放「' + best.L.name + '」沒有傳送（MP 不夠或沒學這個技能），改用走的');
     if (!st.skillTpFail) st.skillTpFail = new Map(); st.skillTpFail.set(best.sid, Date.now() + (best.L.approx && !mpEnough() ? 5 : 30) * 60000);
     return false;
+  }
+  // ★妖精：補給完先放「世界樹的呼喚」(技能 131，要 10 MP) 飛到世界樹，站著等 HP／MP 滿再出發
+  async function treeRest() {
+    const sid = 131, NEED = 10;
+    if (cfg.treeRest === false || !st.skills || !st.skills.has(sid)) return false;   // 沒學（不是妖精）就不做
+    const full = () => st.maxHp > 0 && st.maxMp > 0 && st.hp >= st.maxHp && st.mp >= st.maxMp;
+    if (full()) { log('🌳 HP／MP 已經是滿的，不用去世界樹，直接出發'); return false; }
+    if (silenced()) { log('🤐 中了沉默，不放「世界樹的呼喚」，直接出發'); return false; }
+    if (st.mp < NEED) {
+      log('🌳 MP ' + st.mp + '，等到 ' + NEED + ' 再放「世界樹的呼喚」');
+      const t0 = Date.now();
+      while (st.mp < NEED && Date.now() - t0 < 120000) { if (st.dead) throw new Error('角色死亡'); await sleep(1000); }
+      if (st.mp < NEED) { log('⚠ 等了 2 分鐘 MP 還不到 ' + NEED + '，不去世界樹，直接出發'); return false; }
+    }
+    log('🌳 補給完 → 放「世界樹的呼喚」飛到世界樹，等 HP／MP 滿再出發');
+    const w0 = W(), me0 = selfEnt(), from = { mapId: w0.mapId, gx: me0.gx, gy: me0.gy };
+    cast(sid);
+    let moved = false;
+    for (let i = 0; i < 16 && !moved; i++) { await sleep(500); const w = W(), me = selfEnt(); moved = !!(w && me && (w.mapId !== from.mapId || cheb(me, from) >= 20)); }
+    if (!moved) { log('⚠ 放「世界樹的呼喚」沒有傳送，直接出發'); return false; }
+    await sleep(2000);
+    const r0 = Date.now(), maxMs = Math.max(1, cfg.treeRestMin || 10) * 60000;
+    let lastLog = Date.now();
+    while (!full() && Date.now() - r0 < maxMs) {
+      if (st.dead) throw new Error('角色死亡');
+      if (Date.now() - lastLog > 60000) { lastLog = Date.now(); log('🌳 在世界樹回血中：HP ' + st.hp + '/' + st.maxHp + '、MP ' + st.mp + '/' + st.maxMp); }
+      await sleep(1000);
+    }
+    log(full() ? '🌳 HP／MP 滿了，出發去練功點' : '🌳 在世界樹等了 ' + Math.round((Date.now() - r0) / 60000) + ' 分鐘還沒滿，先出發');
+    return true;
   }
   // ★回練功點前：如果坐傳送師到別的村莊比較近，就先坐過去（錢不夠就不坐）
   async function villageHop(sp, label) {
@@ -1776,6 +1809,7 @@
         try { log('🏠 買賣完 → 用回卷回去，照記住的路回練功點（不從這個村莊走過去）'); await goHome(); }
         catch (e3) { if (st.dead || e3.message === ABORT) throw e3; log('⚠ 買完用回卷沒成功（' + e3.message + '），改從這裡走'); }
       }
+      try { await treeRest(); } catch (e4) { if (st.dead || e4.message === ABORT) throw e4; log('⚠ 世界樹回血失敗（' + e4.message + '），直接出發'); }
       if (target) {
         st.curSpot = target.id;
         await travelEntry(target);
@@ -3968,7 +4002,7 @@
       pos: (() => { const w = W(), me = selfEnt(); return w && me ? { mapId: w.mapId, gx: me.gx, gy: me.gy, name: (mapsMem()[String(w.mapId)] && mapLabel(mapsMem()[String(w.mapId)])) || ('地圖 ' + w.mapId) } : null; })() });
   }
   window.__ydVillage = { villages, currentVillage, villageRoute, bestVillageFor, villageHop, teleSurvey, readTeleDests };
-  window.__ydHelper = { version: VERSION, outInfo: () => ({ q: outQ.length, perMin: sentAt.filter((t) => Date.now() - t < 60000).length, qT: outQ.slice(0, 8).map((m) => m.t) }), petStuckCheck, loginPickChar, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
+  window.__ydHelper = { version: VERSION, treeRest, outInfo: () => ({ q: outQ.length, perMin: sentAt.filter((t) => Date.now() - t < 60000).length, qT: outQ.slice(0, 8).map((m) => m.t) }), petStuckCheck, loginPickChar, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
   if (carry) log('🔄 輔助已更新到 ' + VERSION + '（沒有重新整理遊戲）');
   }
   boot();
