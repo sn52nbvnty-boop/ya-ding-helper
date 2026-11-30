@@ -1,9 +1,9 @@
 {
   "ver": 27,
-  "notes": "輔助 2.17.4：全自動時 ATS 被中斷超過 8 秒會自動重新打開；裝備只賣沒鑑定的；死亡自動重新開始；妖精世界樹回滿再出發。",
+  "notes": "輔助 2.17.5：全自動時 ATS 被中斷超過 8 秒會自動重新打開；裝備只賣沒鑑定的；死亡自動重新開始；妖精世界樹回滿再出發。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
   "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "35fa58bbfa2837348978b57e050f0a72fe192addac8238e1a19389a66ca0be06",
+  "js_sha": "926208281ce0974ab7e2210035c99d95a5a84dfdeadd0264a7d19076a684a100",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
