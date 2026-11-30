@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.3';
+  const VERSION = '2.17.4';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -3531,6 +3531,17 @@
   }
 
   // ======================= 每秒檢查 =======================
+  function atsWatch() {
+    const w = W();
+    if (cfg.autoAts === false || st.busy || st.dead || !w || w.inVillage || st.loginApplyAt || merchantNear(15)) { st.atsOffAt = 0; return false; }
+    if (st.hunting) { if (st.atsOffAt && st.atsKick) log('✅ ATS 已重新打開'); st.atsOffAt = 0; st.atsKick = 0; return false; }
+    if (!st.atsOffAt) { st.atsOffAt = Date.now(); return false; }
+    if (Date.now() - st.atsOffAt < 8000 || Date.now() - (st.atsKickAt || 0) < 10000) return false;
+    st.atsKickAt = Date.now(); st.atsKick = (st.atsKick || 0) + 1;
+    if (st.atsKick === 1 || st.atsKick % 6 === 0) log('▶ ATS 被關掉了（不是輔助關的）→ 重新打開' + (st.atsKick > 1 ? '（第 ' + st.atsKick + ' 次，一直被關掉）' : ''));
+    startHunt();
+    return true;
+  }
   // 死亡後要不要自動重新開始：輔助開著、全自動、「死亡時暫停輔助」沒勾、這個功能有勾、還沒因為死太多次放棄
   function deathAuto() { return !!(cfg.on && !semi() && !cfg.stopOnDeath && cfg.deathRestart !== false && !st.deathGaveUp); }
   let lastNeedLog = 0;
@@ -3704,6 +3715,8 @@
     // 1b. 掛機地圖排程：換點時機、這一點自己的規則（範圍、回中心、人多、定時瞬移…）
     if (spotRotate()) return;
     if (spotGuard()) return;
+    // 1c. ATS 看門狗：全自動練功中，ATS 被別的原因關掉（不是輔助自己關的）→ 關掉超過 8 秒就重新打開
+    if (atsWatch()) return;
     // 2. 沒經驗（這一點有自己的設定就用它的）
     if (cfg.noExpOn && !(curE && curE.noExpOn) && Date.now() - st.lastExpAt > cfg.noExpSec * 1000) {
       if (idleTp('exp', cfg.noExpSec + ' 秒沒經驗')) return;
