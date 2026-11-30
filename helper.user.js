@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.9';
+  const VERSION = '2.17.10';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -266,6 +266,7 @@
   // 中途喊停：按「停止」或換模式時 st.epoch +1，正在跑的回村／走路／換點流程下一次等待時就會中斷（不會在背景繼續動）
   const ABORT = '已停止（你按了停止或換了模式）';
   let disposed = false;
+  const BOOT_AT = Date.now();   // 這個輔助載入的時間（打開主程式／重新整理／更新）
   const sleep = (ms) => { const ep = st.epoch || 0; return new Promise((r, j) => setTimeout(() => ((disposed || (st.epoch || 0) !== ep) ? j(new Error(ABORT)) : r()), ms)); };
   function W() { return WL && WL.world; }
   function selfEnt() { const w = W(); return w && w.self; }
@@ -2753,7 +2754,7 @@
       else st.pendingTp = { kind: 'npc', at: now, step: Object.assign(talkStep(), { go: m.id }) };
     } else if (m.t === 'item.use') {
       const it = st.inv.get(m.id), n = it ? nm(it.name) : '';
-      if (hit(n, words(cfg.cureItems))) watchCure();   // 用解毒道具 → 準備學「中毒圖示」
+      if (hit(n, cureItemNames())) watchCure();   // 用解毒道具 → 準備學「中毒圖示」
       if (/說話卷軸/.test(n)) st.bookAt = now;
       if (/回家/.test(n)) st.pendingTp = { kind: 'home', at: now };
       else if (m.at) st.pendingTp = { kind: 'at', at: now, to: m.at };
@@ -3059,11 +3060,20 @@
     }
   }
   // 解毒術技能編號：有設就用設的，沒設就自動找角色會的技能裡名字含「解毒」的
-  function curSkillId() {
-    if (cfg.cureSkill) return Number(cfg.cureSkill);
+  function autoCureSkill() {
     for (const id of (st.skills || [])) if (/解毒/.test(skillLabel(id) || '')) return id;
     return 0;
   }
+  // 2.17.10：解毒清單（由上往下，第一個能用的就用；每一項可以勾掉不用）。
+  //   cfg.cureList：[{ k:'skill', id:技能編號(0＝自動抓解毒術), on }, { k:'item', name:道具名, on }]
+  //   舊設定（cureSkill＋cureItems）沒有清單時：技能排第一、道具照原本順序排後面
+  function cureRows() {
+    if (Array.isArray(cfg.cureList)) return cfg.cureList.filter((r) => r && (r.k === 'skill' || (r.k === 'item' && r.name)));
+    return [{ k: 'skill', id: Number(cfg.cureSkill) || 0, on: true }].concat(words(cfg.cureItems).map((n) => ({ k: 'item', name: n, on: true })));
+  }
+  const cureSkillOf = (r) => Number(r.id) || autoCureSkill();
+  function curSkillId() { const r = cureRows().find((x) => x.k === 'skill' && x.on !== false); return r ? cureSkillOf(r) : 0; }
+  const cureItemNames = () => cureRows().filter((r) => r.k === 'item' && r.on !== false).map((r) => r.name);
   function cureCheck() {
     if (!cfg.cureOn || st.dead) return false;   // 走路、回村途中也解毒（喝藥水不會打斷移動）
     const sil = silenced();
@@ -3081,22 +3091,31 @@
       log('⚠ 連續解毒 3 次「中毒」都還在，先停 2 分鐘（避免把 MP 放乾）'); return false;
     }
     st.cureAt = Date.now();
-    const sk = curSkillId();
     const done = () => { st.cureTries = (st.cureTries || 0) + 1; const me = selfEnt(); if (me && typeof me.green !== 'boolean' && me.obj) { try { delete me.obj.poison; } catch (x) { /* 忽略 */ } } return true; };
-    if (sk && !sil && mpEnough()) { const me = selfEnt(); if (me && me.obj) castOnPet(sk, me); else cast(sk); log('💊 中毒 → 解毒術'); return done(); }
-    for (const name of words(cfg.cureItems)) {
-      const it = findItem(name);
-      if (it) {
-        useItem(it);
-        log('💊 ' + (sil ? '中了沉默' : '中毒') + ' → 用「' + it.n + '」解毒' + (sil ? '（沉默不能放解毒術）' : sk ? '（MP 不足改用道具）' : ''));
-        if (sil && st.silenceSrc === 'chat') st.silenceUntil = 0;   // 聊天框猜的：喝了就當解了，真的還沉默再放魔法時遊戲會再說
+    let skillBlocked = '', anyOn = false;
+    for (const r of cureRows()) {
+      if (r.on === false) continue;
+      anyOn = true;
+      if (r.k === 'skill') {
+        const sk = cureSkillOf(r);
+        if (!sk) continue;
+        if (sil) { skillBlocked = '中了沉默不能放'; continue; }
+        if (!mpEnough()) { skillBlocked = 'MP 不足'; continue; }
+        const me = selfEnt(); if (me && me.obj) castOnPet(sk, me); else cast(sk);
+        log('💊 中毒 → ' + (skillLabel(sk) || '解毒術'));
         return done();
       }
+      const it = findItem(r.name);
+      if (!it) continue;
+      useItem(it);
+      log('💊 ' + (sil ? '中了沉默' : '中毒') + ' → 用「' + it.n + '」解毒' + (skillBlocked ? '（技能' + skillBlocked + '，改用道具）' : ''));
+      if (sil && st.silenceSrc === 'chat') st.silenceUntil = 0;   // 聊天框猜的：喝了就當解了，真的還沉默再放魔法時遊戲會再說
+      return done();
     }
-    // 身上沒有解毒道具：只提醒一次（這次沉默結束前不再講），不會為了它回村，等沉默自己退掉
-    if (sil) { if (!st.silWarned) { st.silWarned = true; log('ℹ 中了沉默，身上沒有解毒藥水（' + cfg.cureItems + '）→ 不處理，等沉默自己退掉（不會為了它回村）'); } return false; }
-    if (sk) { if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，MP 不夠放解毒術，也沒有解毒藥水'); } return false; }
-    if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，但沒有解毒術也沒有解毒藥水'); }
+    if (!anyOn) { if (Date.now() - (st.cureMissAt || 0) > 60000) { st.cureMissAt = Date.now(); log('ℹ 中毒了，但解毒清單每一項都沒勾'); } return false; }
+    // 清單裡能用的都沒有：只提醒（沉默時這次沉默結束前不再講），不會為了它回村
+    if (sil) { if (!st.silWarned) { st.silWarned = true; log('ℹ 中了沉默，身上沒有勾選的解毒道具（' + cureItemNames().join('、') + '）→ 不處理，等沉默自己退掉（不會為了它回村）'); } return false; }
+    if (Date.now() - (st.cureMissAt || 0) > 30000) { st.cureMissAt = Date.now(); log('⚠ 中毒了，解毒清單裡沒有能用的' + (skillBlocked ? '（技能' + skillBlocked + '）' : '') + '，身上也沒有勾選的解毒道具'); }
     return false;
   }
 
@@ -3563,7 +3582,8 @@
       const now = Date.now();
       if (!st.loginSeenAt) st.loginSeenAt = now;
       const el = now - st.loginSeenAt;
-      if (el > 100000 && (el - 100000) % 60000 > 3000) return null;
+      // 2.17.10：使用者說登太快 → 看到登入畫面先等 20 秒才按第一次，之後每 45 秒才開放 3 秒讓桌面程式按一次
+      if (el < 20000 || (el - 20000) % 45000 > 3000) return null;
       const why = closeLoginPopup();
       if (why && now - (st.loginPopLogAt || 0) > 50000) { st.loginPopLogAt = now; log('🔧 登入畫面顯示「' + why + '」→ 按掉，等一下再試著登入'); }
       const r = pw.getBoundingClientRect(), cx = Math.round(r.x + r.width / 2), cy = Math.round(r.y + r.height / 2);
@@ -3594,7 +3614,7 @@
     const pick = loginPickChar();
     if (!pick.name) { if (!st.relogNoName) { st.relogNoName = true; log('⚠ ' + (pick.why || '不知道要選哪個角色（還沒記到角色名字），請自己選一次')); } return; }
     // 前 5 次每 8 秒試一次；還進不去（伺服器剛開）就改成每 2 分鐘試一次，不會永遠停在選角畫面
-    if (Date.now() - (st.charEnterAt || 0) < ((st.charEnterN || 0) >= 5 ? 120000 : 8000)) return;
+    if (Date.now() - (st.charEnterAt || 0) < ((st.charEnterN || 0) >= 5 ? 120000 : 20000)) return;   // 2.17.10：8 → 20 秒，別登太快
     st.charEnterAt = Date.now(); st.charEnterN = (st.charEnterN || 0) + 1;
     log('🔑 自動選角色「' + pick.name + '」進遊戲' + (pick.why ? '（' + pick.why + '）' : ''));
     try { net.send({ t: 'char.enter', name: pick.name }); } catch (e) { /* 忽略 */ }
@@ -3676,6 +3696,27 @@
       try { dispose(); if (window.__ydHelper && window.__ydHelper.dispose === dispose) window.__ydHelper = undefined; } catch (e) { /* 忽略 */ }
       return;
     }
+    // 2.17.10：停在登入畫面（遊戲把你登出、但連線沒斷，不會被當成「斷線」）→ 也要自動登入
+    //   開著全自動／半自動：勾了「開啟自動登入」就登；停止狀態：只在輔助剛載入（打開主程式）2 分鐘內、
+    //   勾了「打開程式時也自動登入」才登 —— 之後就不碰，免得你自己在別處玩時被它擠掉。
+    try {
+      const atLogin = !inGameNow() && [...document.querySelectorAll('input[type=password]')].some((i) => i.getBoundingClientRect().width > 0);
+      if (!atLogin) st.loginAtSince = 0;
+      else if (!relogActive()) {
+        if (!st.loginAtSince) st.loginAtSince = Date.now();
+        const okOn = cfg.on && cfg.reconnectOn !== false;
+        const okBoot = !cfg.on && cfg.loginStart && Date.now() - BOOT_AT < 120000;
+        if ((okOn || okBoot) && Date.now() - st.loginAtSince > 20000 && Date.now() - (st.loginKickAt || 0) > 60000) {
+          st.loginKickAt = Date.now(); st.loginBoot = okBoot;
+          try { sessionStorage.setItem('ydHelper.relog', String(Date.now())); } catch (e) { /* 忽略 */ }
+          log('🔑 停在登入畫面 → 自動登入（' + (okBoot ? '打開程式時也自動登入' : '開啟自動登入') + '）');
+        }
+      }
+      if (inGameNow() && !st.loginApplyAt && !relogActive()) st.loginBoot = false;   // 登入、開模式都做完才收掉
+    } catch (e) { /* 忽略 */ }
+    const loginOk = cfg.on || (st.loginBoot && relogActive());   // 停止狀態只放行「剛打開程式」那一次登入
+    if (!cfg.on && loginOk) { try { relogStep(); } catch (e) { /* 忽略 */ } }
+    if (!cfg.on && st.loginBoot) { try { loginApply(); } catch (e) { /* 忽略 */ } }   // 登入後照「登入後開」設定開模式
     // 2.17.6：按了停止＝全部不動：不自動重整、不自動登入（以前停了還會把別台登入的你擠掉，一直搶控制權）
     if (cfg.on) {
       try { reconnectCheck(); } catch (e) { /* 忽略 */ }   // 斷線自動重整（即使還沒接上遊戲也要跑）
@@ -4056,7 +4097,7 @@
   try {
     if (!sessionStorage.getItem('ydHelper.booted')) {
       sessionStorage.setItem('ydHelper.booted', '1');
-      if (cfg.loginStart && !inGameNow()) { sessionStorage.setItem('ydHelper.relog', String(Date.now())); log('🔑 打開程式自動登入：等登入畫面出來'); }
+      if (cfg.loginStart && !inGameNow()) { st.loginBoot = true; sessionStorage.setItem('ydHelper.relog', String(Date.now())); log('🔑 打開程式自動登入：等登入畫面出來'); }
     }
   } catch (e) { /* 忽略 */ }
   // 每秒檢查：哪個功能出錯都不能讓這一秒的保命不做；出錯也要記到紀錄（以前靜靜地每秒中斷，查不出原因）
@@ -4148,7 +4189,7 @@
       inv.set(n, g);
     }
     const npcs = ents().filter((e) => e.obj && e.obj.kind === 'npc' && e.obj.npc === 'n').map((e) => nm(e.obj.name)).filter(Boolean);
-    return JSON.stringify({ on: cfg.on, mode: cfg.mode || 'full', hunting: st.hunting, busy: st.busy, lines, relog: relogActive() ? loginBox() : null, log: st.log.slice(0, 60), version: VERSION,
+    return JSON.stringify({ on: cfg.on, mode: cfg.mode || 'full', hunting: st.hunting, busy: st.busy, lines, relog: relogActive() && (cfg.on || st.loginBoot) ? loginBox() : null, log: st.log.slice(0, 60), version: VERSION,
       chars: (() => { try { return JSON.parse(localStorage.getItem('ydHelper.charList') || '[]'); } catch (e) { return []; } })(),
       lastChar: (() => { try { return localStorage.getItem('ydHelper.lastChar') || ''; } catch (e) { return ''; } })(),
       names: [...new Set(items().map((x) => base(x.n)).filter(Boolean).concat(st.shopNames))],
