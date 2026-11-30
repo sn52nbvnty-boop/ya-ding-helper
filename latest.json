@@ -1,9 +1,9 @@
 {
   "ver": 28,
-  "notes": "輔助 2.17.7：修正關掉主程式再開後「還沒讀到背包」不會動；2.17.6：去掛機點自動挑最快的路、不在掛機地圖會走回去、按停止或關主程式＝全部強制停止、試走要確認。",
+  "notes": "輔助 2.17.8：重新整理或剛開全自動時，等背包讀到就自動出發去掛機點（不再只在原地開 ATS）；關主程式再開不用按 F5；去掛機點自動挑最快的路；按停止或關主程式＝全部強制停止。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v28/ya-ding-helper.exe",
   "exe_sha": "720af630914e0c5bc02cc4351a461c161ceee271c82f94b77d60100ab091e74a",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "479248ef46f2d84cac3abab2e9c8d97c0c70c3cee94a4c91a2a386fb29e1d836",
+  "js_sha": "aad02bff26dab9ebf1598ccd2ca23d9447138465109e1740619915e1b7e61208",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
