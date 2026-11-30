@@ -1,9 +1,9 @@
 {
   "ver": 27,
-  "notes": "第27版：整體檢查修正（保命、逃跑、喝藥、領寵、排程、自動更新安全、效能）。",
+  "notes": "輔助 2.17.1：死亡後自動按重新開始、回村補給後回原掛機點繼續練（30 分鐘內死 3 次就停）；保命瞬移失敗會記下原因。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
   "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "28198bd3f0b4aa93cd0ee21336ef49dbf6658bf339994dcc9be9d377cb1f44a2",
+  "js_sha": "a4fcdb2f7fa7fe68d45d7e635704a0608b4f4f1c61a80448d5335f4970d02fb2",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
