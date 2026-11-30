@@ -1,9 +1,9 @@
 {
-  "ver": 28,
-  "notes": "輔助 2.17.9：去掛機點時，沒有祝瞬就先回村坐傳送師（挑最省錢、離目標近的村莊，例：妖精森林 2 元到古魯丁）再走；按全自動等背包讀到就出發；按停止或關主程式＝全部強制停止。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v28/ya-ding-helper.exe",
-  "exe_sha": "720af630914e0c5bc02cc4351a461c161ceee271c82f94b77d60100ab091e74a",
+  "ver": 29,
+  "notes": "第29版（輔助 2.17.10）：解毒改成清單（技能／道具每項可勾選、▲▼ 排優先順序）；停在登入畫面也會自動登入，間隔拉長；去掛機點自動挑最快的路；按停止或關主程式＝全部強制停止。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v29/ya-ding-helper.exe",
+  "exe_sha": "ce971c3d26f1d44cbe279c02cf32e1c7455af0e064741243f96fceb2b048cb63",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "3b9be46620e6902c1cbc04b09619bbbd84ebc4a1a26fe21b5dd0fc0652c6fe49",
+  "js_sha": "5716ca751ba68d4255fd99306c45e27aead270fde7ab1b90bbd24fbdb9efc9f5",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
