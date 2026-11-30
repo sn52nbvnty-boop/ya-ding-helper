@@ -1,9 +1,9 @@
 {
   "ver": 28,
-  "notes": "輔助 2.17.6：去掛機點自動挑最快的路（MP 不夠改用祝福卷軸飛最近的記憶座標）、不在掛機地圖會自動走回去、走路途中血低先回村；按停止或關掉主程式＝全部動作強制停止；試走按鈕要確認。",
+  "notes": "輔助 2.17.7：修正關掉主程式再開後「還沒讀到背包」不會動；2.17.6：去掛機點自動挑最快的路、不在掛機地圖會走回去、按停止或關主程式＝全部強制停止、試走要確認。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v28/ya-ding-helper.exe",
   "exe_sha": "720af630914e0c5bc02cc4351a461c161ceee271c82f94b77d60100ab091e74a",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "8f57de10fb6cbdcd018af4fb423d4f6a02a30a3f65c2e267a11f4eb1acc69d78",
+  "js_sha": "479248ef46f2d84cac3abab2e9c8d97c0c70c3cee94a4c91a2a386fb29e1d836",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
