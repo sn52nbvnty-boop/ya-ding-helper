@@ -1,9 +1,9 @@
 {
-  "ver": 27,
-  "notes": "輔助 2.17.5：全自動時 ATS 被中斷超過 8 秒會自動重新打開；裝備只賣沒鑑定的；死亡自動重新開始；妖精世界樹回滿再出發。",
-  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
-  "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
+  "ver": 28,
+  "notes": "輔助 2.17.6：去掛機點自動挑最快的路（MP 不夠改用祝福卷軸飛最近的記憶座標）、不在掛機地圖會自動走回去、走路途中血低先回村；按停止或關掉主程式＝全部動作強制停止；試走按鈕要確認。",
+  "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v28/ya-ding-helper.exe",
+  "exe_sha": "720af630914e0c5bc02cc4351a461c161ceee271c82f94b77d60100ab091e74a",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "926208281ce0974ab7e2210035c99d95a5a84dfdeadd0264a7d19076a684a100",
+  "js_sha": "8f57de10fb6cbdcd018af4fb423d4f6a02a30a3f65c2e267a11f4eb1acc69d78",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
