@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.0';
+  const VERSION = '2.17.1';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -93,6 +93,9 @@
     pvpBackSec: 0,             // 回村後等幾秒自動回原練功點（0＝不回去）
     // --- 其他 ---
     stopOnDeath: true,
+    deathRestart: true,        // 死亡後自動按「重新開始」→ 回村補給 → 回掛機點繼續練（「死亡時暫停輔助」沒勾才會做）
+    deathRestartSec: 8,        // 死掉後等幾秒才按重新開始
+    deathMax: 3,               // 30 分鐘內死幾次就不再自動重來（避免一直死一直回去）
     // --- 動作間隔（避免送太密）---
     gapMs: 400,                // 每個動作至少隔幾毫秒
     gapRand: 600,              // 再隨機多等 0～幾毫秒
@@ -275,6 +278,12 @@
       if (!st.acts) st.acts = [];
       st.acts.push({ t: m.t, id: m.id, targetId: m.targetId, hits: m.hits ? m.hits.map((h) => h.id) : undefined, action: m.action, gfx: m.gfx, at: Date.now() });
       if (st.acts.length > 60) st.acts.splice(0, st.acts.length - 60);
+    }
+    // 記下最近的系統訊息（保命瞬移沒成功、死亡時寫進紀錄，才知道是被什麼擋住）
+    if (m.t === 'sys.code' || m.t === 'notice' || m.t === 'sys.msg') {
+      if (!st.sysRecent) st.sysRecent = [];
+      st.sysRecent.push({ at: Date.now(), s: m.t === 'sys.code' ? '代碼' + m.id + (m.args && m.args.length ? '(' + m.args.join(',') + ')' : '') : String(m.text || m.msg || '').slice(0, 60) });
+      if (st.sysRecent.length > 30) st.sysRecent.splice(0, st.sysRecent.length - 30);
     }
     for (let i = waiters.length - 1; i >= 0; i--) {
       try { if (waiters[i].pred(m)) { const w = waiters.splice(i, 1)[0]; w.res(m); } } catch (e) { /* 忽略 */ }
@@ -3165,7 +3174,7 @@
       }
       if (/瞬間移動/.test(r.item)) {
         st.lastTpAt = 0; st.dangerTp = { at: Date.now(), hp: st.hp };
-        randomTp('item', r.item, 0, what, true).then((ok) => { if (!ok && !st.dead) log('⚠ 保命瞬移沒成功（5 秒內沒傳送：這張地圖可能不能瞬移，或卷軸用完）'); }).catch(() => {});
+        randomTp('item', r.item, 0, what, true).then((ok) => { if (!ok && !st.dead) { const sr = (st.sysRecent || []).filter((x) => Date.now() - x.at < 6000).map((x) => x.s); log('⚠ 保命瞬移沒成功（5 秒內沒傳送' + (sr.length ? '，遊戲回：' + sr.join('；').slice(0, 120) : '：可能被麻痺／暈眩動不了，或這張地圖不能瞬移') + '）'); } }).catch(() => {});
       }
       else {
         if (tp) sendNow({ t: 'item.use', id: it.id }); else useItem(it);   // 回家卷軸：保命用，直接送不排隊
@@ -3477,6 +3486,8 @@
   }
 
   // ======================= 每秒檢查 =======================
+  // 死亡後要不要自動重新開始：輔助開著、全自動、「死亡時暫停輔助」沒勾、這個功能有勾、還沒因為死太多次放棄
+  function deathAuto() { return !!(cfg.on && !semi() && !cfg.stopOnDeath && cfg.deathRestart !== false && !st.deathGaveUp); }
   let lastNeedLog = 0;
   function tick() {
     try { reconnectCheck(); } catch (e) { /* 忽略 */ }   // 斷線自動重整（即使還沒接上遊戲也要跑）
@@ -3487,8 +3498,37 @@
     try { learnPoison(); } catch (e) { /* 忽略 */ }   // 解毒後學「中毒圖示」（只有剛解毒時才動作）
     const me = selfEnt();
     if (me && (me.dead || st.hp === 0 && st.maxHp > 0)) {
-      if (!st.dead) { st.dead = true; log('💀 角色死亡'); if (cfg.on && cfg.stopOnDeath && !(SL().length && ROT().afterDeath)) notify('角色死亡，輔助暫停'); }
+      if (!st.dead) {
+        st.dead = true; st.deadAt = Date.now(); st.restartAt = 0; log('💀 角色死亡');
+        if (cfg.on && cfg.stopOnDeath && !(SL().length && ROT().afterDeath)) notify('角色死亡，輔助暫停');
+        try { const sr = (st.sysRecent || []).filter((x) => Date.now() - x.at < 15000); if (sr.length) log('　死前 15 秒遊戲訊息：' + sr.map((x) => x.s).join('；').slice(0, 300)); } catch (e) { /* 忽略 */ }
+        if (deathAuto()) {
+          st.deaths = (st.deaths || []).filter((t) => Date.now() - t < 30 * 60000); st.deaths.push(Date.now());
+          if (st.deaths.length >= (cfg.deathMax || 3)) {
+            st.deathGaveUp = true;
+            log('🛑 30 分鐘內死了 ' + st.deaths.length + ' 次 → 不再自動重新開始，輔助停止（請檢查這個練功點、保命設定）');
+            notify('30 分鐘內死了 ' + st.deaths.length + ' 次，輔助已停止');
+            try { act('stop'); } catch (e) { /* 忽略 */ }
+          } else log('💀 ' + (cfg.deathRestartSec || 8) + ' 秒後自動按「重新開始」，回村補給後回去繼續練（30 分鐘內第 ' + st.deaths.length + ' 次）');
+        }
+      }
+      // 死亡後自動重新開始（每 10 秒再按一次，直到復活）
+      if (deathAuto() && Date.now() - (st.deadAt || 0) > (cfg.deathRestartSec || 8) * 1000 && Date.now() - (st.restartAt || 0) > 10000) {
+        st.restartAt = Date.now(); st.restartMine = true;
+        sendNow({ t: 'self.restart' }); log('🔁 按「重新開始」');
+      }
     } else {
+      // 自動重新開始後復活 → 回村補給、回原本的掛機點繼續練
+      if (st.dead && st.restartMine && cfg.on && !semi() && !(SL().length && ROT().afterDeath)) {
+        const cur = curEntry();
+        setTimeout(() => {
+          if (!cfg.on || st.dead || st.busy || semi()) return;
+          log('🔁 已復活 → 回村補給後回去繼續練');
+          if (cur) goEntry(cur, '死亡復活後回去練', { supply: true });
+          else supplyTrip('死亡復活後補給', { alreadyHome: !!(W() && W().inVillage), resume: true, spot: st.deathSpot || undefined });
+        }, 5000);
+      }
+      if (st.dead) st.restartMine = false;
       // 復活（重新開始）→ 死亡後切換掛機點：等站穩再補給、去下一個點
       if (st.dead && cfg.on && !semi() && SL().length && ROT().afterDeath) {
         const cur = curEntry();
@@ -3501,6 +3541,7 @@
       st.dead = false;
     }
     if (mobsNear(12) > 0) st.lastMobAt = Date.now();
+    if (!st.dead && st.hunting && !st.busy && W() && !W().inVillage && Date.now() - (st.deathSpotAt || 0) > 5000) { st.deathSpotAt = Date.now(); const sp = spotHere(); if (sp && sp.gx !== undefined) st.deathSpot = sp; }
     applyDay();
     render();
     // 自動練功開關以遊戲畫面上的為準（熱更新、重開後也不會錯）
@@ -3861,7 +3902,7 @@
       goEntry(e, '手動換點', { hunt: true }); return;
     }
     if (a === 'survey') return survey();
-    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) { st.spotFail.clear(); st.supplyFailAt = 0; if (st.spotRetryN instanceof Map) st.spotRetryN.clear(); onStart(); } else abortAll(true); }
+    if (a === 'toggle') { cfg.on = !cfg.on; log(cfg.on ? '▶ 輔助開啟' : '⏸ 輔助關閉'); st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); if (cfg.on) { st.spotFail.clear(); st.supplyFailAt = 0; st.deathGaveUp = false; st.deaths = []; if (st.spotRetryN instanceof Map) st.spotRetryN.clear(); onStart(); } else abortAll(true); }
     if (a === 'start' && !cfg.on) act('toggle');
     if (a === 'stop') { st.surveyStop = true; if (cfg.on) act('toggle'); }
     if (a === 'supply') supplyTrip('手動測試', { resume: st.hunting });
@@ -3927,7 +3968,7 @@
       pos: (() => { const w = W(), me = selfEnt(); return w && me ? { mapId: w.mapId, gx: me.gx, gy: me.gy, name: (mapsMem()[String(w.mapId)] && mapLabel(mapsMem()[String(w.mapId)])) || ('地圖 ' + w.mapId) } : null; })() });
   }
   window.__ydVillage = { villages, currentVillage, villageRoute, bestVillageFor, villageHop, teleSurvey, readTeleDests };
-  window.__ydHelper = { version: VERSION, petStuckCheck, loginPickChar, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
+  window.__ydHelper = { version: VERSION, outInfo: () => ({ q: outQ.length, perMin: sentAt.filter((t) => Date.now() - t < 60000).length, qT: outQ.slice(0, 8).map((m) => m.t) }), petStuckCheck, loginPickChar, skillTps, skillHop, teleSurvey, retrievePets, keeperSpots, goKeeper, villages, currentVillage, villageRoute, bestVillageFor, dispose, act, setCfg, status, cfg, st, onMsg: (m) => { if (!disposed) onMsg(m); }, onOut: (m) => { if (!disposed) onOut(m); }, nm, items, needs, usingBow, mobsNear, supplyTrip, escape, randomTp, walkBack, tick, log, packOf, dangerCheck, merchantNear, merchantList, nextMerchant, shopsHere, knownNpcSpots, lootable, groundNear, lootRun, goTo, routeText, followRoute, spotHere, buyAll, poorSkip, sample, trackMap, mapsList, spotByKey, renameMap, removeMap, addHere, applyDay, exportShare, importShare, findPath, links, learnLink, fullNow, spotPlan, saveSpot, goSpot, travel, sellables, inTime, entryPlan, eligible, nextEntry, goEntry, spotRotate, spotGuard, curEntry, myPets, isMyPet, petCare, onPetHit, castOnPet, retrievePets, petBook, petStorageId, findNpc, flyBook, survey, skillNames, skillLabel, recordSpell, _setDesc: (d) => { DESC = d; } };
   if (carry) log('🔄 輔助已更新到 ' + VERSION + '（沒有重新整理遊戲）');
   }
   boot();
