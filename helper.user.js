@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.8';
+  const VERSION = '2.17.9';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -1993,16 +1993,24 @@
     if (!far()) return;
     if (await skillHop(sp, label) && !far()) return;
     if (await bmHop(sp, label, costFromHere(sp)) && !far()) return;
-    let rode = false;
-    try { rode = await villageHop(sp, label); if (rode) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師失敗（' + e.message + '），改用原本的路'); }
-    if (rode || !far()) return;
-    const c = costFromHere(sp), w = W();
-    if (c !== Infinity && c > 400 && w && !w.inVillage && (findItem(cfg.homeItem) || (cfg.homeBy === 'skill' && cfg.homeSkill))) {
-      log('🏠 離' + label + '還有約 ' + c + ' 格，又沒有捷徑 → 先回村，從村莊找傳送師／記憶座標');
+    const ride = async () => {
+      try { if (await villageHop(sp, label)) { log('🧙 坐完傳送師，接著走去' + label); return true; } }
+      catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師失敗（' + e.message + '）'); }
+      return false;
+    };
+    if (await ride() || !far()) return;
+    const canHome = !!(findItem(cfg.homeItem) || (cfg.homeBy === 'skill' && cfg.homeSkill));
+    let c = costFromHere(sp), w = W();
+    // 2.17.9：還有 250 格以上又沒捷徑、人不在村莊 → 先回村，從村莊坐傳送師（挑最省錢、離目標最近的村莊）再走
+    if (canHome && c !== Infinity && c > 250 && w && !w.inVillage) {
+      log('🏠 離' + label + '還有約 ' + c + ' 格，又沒有捷徑 → 先回村，從村莊坐傳送師');
       await goHome();
-      try { if (await villageHop(sp, label)) log('🧙 坐完傳送師，接著走去' + label); } catch (e) { if (e.message === ABORT) throw e; log('⚠ 坐傳送師失敗（' + e.message + '）'); }
-      if (far()) await bmHop(sp, label, costFromHere(sp));
+      if (await ride() || !far()) return;
+      if (await bmHop(sp, label, costFromHere(sp)) && !far()) return;
     }
+    // 2.17.9：不用「亂飛＋回捲」離開妖精森林：那裡的瞬移只會落在附近，回捲又回森林，會無限循環（使用者實測）。
+    //   妖精森林村的傳送師「埃露娜」可以 2 元傳到古魯丁，上面的 ride()（坐傳送師）就會接著轉乘去最近的村莊。
+    if (far()) log('ℹ 去' + label + '沒有更近的捷徑（沒祝瞬、傳送師也不會更近），照記住的路走');
   }
   function spotPlan(sp) {
     if (!sp || sp.mapId === undefined || sp.gx === undefined) return { ok: false, why: '沒有記到格子座標' };
