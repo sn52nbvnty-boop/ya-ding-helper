@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.4';
+  const VERSION = '2.17.5';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -3693,6 +3693,8 @@
           notify('掛機點連續去不了，30 分鐘後再試');
         } else if (n) { st.spotRetryN.set(n.id, tries + 1); goEntry(n, '「' + entryLabel(curE) + '」去不了（' + st.spotFail.get(curE.id) + '）', { hunt: true }); return; }
       }
+      // ATS 看門狗：ATS 被別的原因關掉（不是輔助關的）→ 8 秒後重新打開（2.17.5 修：以前放在後面，沒在練功時走不到）
+      if (atsWatch()) return;
       localBuy(); return;
     }
     // 1. 補給
