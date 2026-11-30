@@ -1,9 +1,9 @@
 {
   "ver": 27,
-  "notes": "輔助 2.17.2：死亡後自動重新開始、回村補給後回去練（30 分鐘死 3 次就停）；妖精補給完先放世界樹的呼喚，在世界樹等 HP／MP 滿再出發。",
+  "notes": "輔助 2.17.3：身上穿著同名裝備時，背包多的也能設成回村賣掉；自動賣裝備只賣沒鑑定的（+1 以上、鑑定過、穿著的都不賣）。死亡自動重新開始、妖精世界樹回滿再出發。",
   "exe": "https://github.com/sn52nbvnty-boop/ya-ding-helper/releases/download/v27/ya-ding-helper.exe",
   "exe_sha": "7a5e6925943cb3621a1e789f24f3febb56146808f43d95736cb12aafa31f242d",
   "js": "https://raw.githubusercontent.com/sn52nbvnty-boop/ya-ding-helper/main/helper.user.js",
-  "js_sha": "a742d6bea90815c9e82533f116362b6c30f023134c4923d1f4b5bd16bcc6451d",
+  "js_sha": "e78938ac1df63fa631960afd569a2db88839bd1727f0149b4d682b8c4cfe0884",
   "shareUrl": "https://script.google.com/macros/s/AKfycbxrTdf2EqAK7rpGwTYQZ9TQWI6kes7ViGAL9DvcPpRs6hAAr13GeLDmCRmmU_aUJNO_kg/exec"
 }
