@@ -11,7 +11,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '2.17.7';
+  const VERSION = '2.17.8';
   // 熱更新：已經有舊版在跑 → 等它沒在忙，接手它的狀態（練功點、紀錄、背包…）再換掉，不用重新整理遊戲
   function boot() {
     const OLD = window.__ydHelper;
@@ -230,6 +230,8 @@
     busy: '', lastPvpAt: 0, spot: null, log: [], skills: new Set(),
     hitBy: [], blackAt: 0, shopNames: [], cleanAt: new Map(),
   }, carry && carry.st);
+  // 從舊版熱更新接手：舊版沒有 startDone；已經在某個掛機點練（curSpot 有值）就當作開始過，不要重跑出發流程
+  if (carry && carry.st && st.startDone === undefined) st.startDone = !!st.curSpot;
   st.busy = '';
   if (!st.hitBy) st.hitBy = [];
   if (!st.shopNames) st.shopNames = [];
@@ -3406,6 +3408,14 @@
   function onStart() {
     st.lastExpAt = Date.now(); st.lastMobAt = Date.now(); st.localBuyAt = 0; st.fullStuck = false;
     if (semi()) { log('✋ 半自動：你自己開關 ATS。只「不自動回村」「不自動走回掛機」，其他功能（保命、寵物、黑名單、撿東西、沒經驗／沒怪瞬移…）照你各自的勾選運作'); return; }
+    // 2.17.7：背包還沒讀到（剛重新整理／剛接上）就先等，不然會以為沒有祝福卷軸「去不了」而放棄、站在原地練；
+    //   讀到後 tick 會再叫一次 onStart（st.startDone 還是 false）
+    if (!st.invKnown || !inGameNow()) {
+      st.startDone = false;
+      if (Date.now() - (st.startWaitLogAt || 0) > 30000) { st.startWaitLogAt = Date.now(); log('⏳ 等遊戲背包讀到再出發去掛機點'); }
+      return;
+    }
+    st.startDone = true;
     // 掛機地圖排程：照優先順序找第一個現在可以去的；已經在那裡就直接開始
     st.curSpot = null; st.hereSpot = null; st.entryCenter = null; st.rotIdleAt = Date.now();
     // 自動登入後「去哪裡」：here 原地直接練／home 先用回家卷軸回村補給再回練功點（只管這一次）
@@ -3723,7 +3733,14 @@
     try { scanChat(); } catch (e) { /* 忽略 */ }    // 聊天框「無法使用魔法」→ 沉默（只讀，不動作）
     // 2.17.6：按了停止＝全部不動（使用者要求：不管在做什麼，停止就是全部停）。
     //   以前停止後還會喝水、解毒、心靈轉換、變身、裝武器 → 你自己玩的時候一直放技能、搶控制權。
-    if (!cfg.on) return;
+    if (!cfg.on) { st.startDone = false; return; }
+    // 2.17.7：全自動開著但還沒真正「開始」過（重新整理網頁後輔助一載入就是全自動、或剛開時背包還沒讀到）
+    //   → 背包讀到、人在遊戲裡就補跑一次開始流程（出發去掛機點），不會只在原地開 ATS
+    if (!semi() && !st.startDone && st.invKnown && inGameNow() && !st.busy && !st.loginApplyAt) {
+      log('▶ 全自動：背包讀到了，開始照掛機地圖出發');
+      try { onStart(); } catch (e) { /* 忽略 */ }
+      return;
+    }
     if (!st.busy) { try { dangerCheck(true); } catch (e) { /* 忽略 */ } }
     try { cureCheck(); } catch (e) { /* 忽略 */ }   // 保命＋自動解毒（各模式、ATS 開不開都做）
     try { convCheck(); } catch (e) { /* 忽略 */ }   // HP 夠、MP 不夠 → 魂體轉換／心靈轉換
